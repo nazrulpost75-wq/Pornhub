@@ -275,7 +275,7 @@ export function SettingsManager({ settings, saving, onSave }: SettingsManagerPro
               Adsterra Ads Settings
             </h2>
             <p className="text-xs text-[#94A3B8] leading-relaxed">
-              Banner and Native ads render inside isolated sandboxes. Ads never display inside <span className="font-mono text-[#CBD5E1]">/adminriad</span>.
+              Banners load inside isolated same-origin frames and Native ads mount directly so Adsterra scripts receive your real site origin and referrer. Ads never display inside <span className="font-mono text-[#CBD5E1]">/adminriad</span>.
             </p>
           </div>
           <label className="inline-flex items-center gap-2.5 rounded-lg border border-[#00E5FF]/30 bg-[#070B18]/70 px-3.5 py-2 font-mono text-xs text-[#F8FAFC] cursor-pointer shrink-0">

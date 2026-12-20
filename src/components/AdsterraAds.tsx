@@ -1,9 +1,10 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { ExternalLink } from 'lucide-react';
 import type { AdsterraConfig } from '../types/profile';
 import {
   buildAdFrameSrcDoc,
   extractHttpsScriptUrl,
+  parseNativeBannerSnippet,
   sanitizeAdUrl,
 } from '../utils/adsterra';
 
@@ -16,10 +17,119 @@ interface AdsterraFrameAdProps {
 }
 
 /**
- * Renders an Adsterra Banner or Native Banner snippet inside a sandboxed iframe
- * (without allow-same-origin) so document.write() invoke.js ads work reliably in React
- * while remaining isolated from the app DOM and Firebase Auth storage.
+ * Renders an Adsterra Banner snippet inside a real same-origin dynamic iframe
+ * (using contentDocument.write) so each banner keeps an isolated window.atOptions
+ * while inheriting the real HTTPS origin, referrer, cookies, and Client Hints.
  */
+function AdsterraBannerFrame({
+  title,
+  code,
+  width,
+  height,
+}: {
+  title: string;
+  code: string;
+  width: number;
+  height: number;
+}) {
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const html = useMemo(() => buildAdFrameSrcDoc(code), [code]);
+
+  useEffect(() => {
+    const iframe = iframeRef.current;
+    if (!iframe) return;
+    try {
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (!doc) return;
+      doc.open();
+      doc.write(html);
+      doc.close();
+    } catch (err) {
+      console.warn(`[FAMOUSVERSE Adsterra] Could not write banner "${title}":`, err);
+    }
+  }, [html, title]);
+
+  return (
+    <div className="w-full max-w-full overflow-x-auto flex justify-center rounded-lg border border-[#00E5FF]/15 bg-[#070B18]/70 px-2 py-2">
+      <iframe
+        ref={iframeRef}
+        title={title}
+        width={width}
+        height={height}
+        scrolling="no"
+        frameBorder="0"
+        referrerPolicy="no-referrer-when-downgrade"
+        allow="autoplay; fullscreen"
+        className="border-0 bg-transparent shrink-0"
+        style={{
+          width: `${width}px`,
+          height: `${height}px`,
+          border: 0,
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Mounts an Adsterra Native Banner directly in the real page DOM (container div first,
+ * then async script tag) so Adsterra receives the full page origin, responsive width,
+ * and auto-height layout without sandbox/iframe clipping.
+ */
+function AdsterraNativeContainer({
+  title,
+  code,
+}: {
+  title: string;
+  code: string;
+}) {
+  const parsed = useMemo(() => parseNativeBannerSnippet(code), [code]);
+  const mountRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const host = mountRef.current;
+    if (!host || !parsed) return;
+
+    host.replaceChildren();
+
+    const containerDiv = document.createElement('div');
+    containerDiv.id = parsed.containerId;
+    host.appendChild(containerDiv);
+
+    const script = document.createElement('script');
+    script.async = true;
+    script.setAttribute('data-cfasync', 'false');
+    if (parsed.fetchPriority) {
+      script.setAttribute('fetchpriority', parsed.fetchPriority);
+    }
+    script.referrerPolicy = 'no-referrer-when-downgrade';
+    script.src = parsed.scriptSrc;
+    host.appendChild(script);
+
+    return () => {
+      host.replaceChildren();
+    };
+  }, [parsed]);
+
+  if (!parsed) {
+    return (
+      <AdsterraBannerFrame
+        title={title}
+        code={code}
+        width={728}
+        height={250}
+      />
+    );
+  }
+
+  return (
+    <div
+      ref={mountRef}
+      className="w-full max-w-full min-h-[100px] overflow-x-auto rounded-lg border border-[#00E5FF]/15 bg-[#070B18]/70 px-3 py-3"
+    />
+  );
+}
+
 export function AdsterraFrameAd({
   title,
   code,
@@ -28,13 +138,11 @@ export function AdsterraFrameAd({
   variant = 'banner',
 }: AdsterraFrameAdProps) {
   const trimmed = code.trim();
-  const srcDoc = useMemo(() => (trimmed ? buildAdFrameSrcDoc(trimmed) : ''), [trimmed]);
-
-  if (!trimmed || !srcDoc) return null;
+  if (!trimmed) return null;
 
   const isNative = variant === 'native';
-  const frameWidth = isNative ? '100%' : `${Math.max(40, width || 728)}px`;
-  const frameHeight = isNative ? 260 : Math.max(40, height || 90);
+  const safeWidth = Math.max(40, Math.min(1200, Math.round(width || 728)));
+  const safeHeight = Math.max(40, Math.min(1200, Math.round(height || 90)));
 
   return (
     <aside
@@ -44,24 +152,16 @@ export function AdsterraFrameAd({
       <span className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#94A3B8]/60">
         Sponsored
       </span>
-      <div className="w-full max-w-full overflow-x-auto flex justify-center rounded-lg border border-[#00E5FF]/15 bg-[#070B18]/70 px-2 py-2">
-        <iframe
+      {isNative ? (
+        <AdsterraNativeContainer title={title} code={trimmed} />
+      ) : (
+        <AdsterraBannerFrame
           title={title}
-          srcDoc={srcDoc}
-          width={frameWidth}
-          height={frameHeight}
-          loading="lazy"
-          scrolling="no"
-          referrerPolicy="no-referrer-when-downgrade"
-          sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
-          className="border-0 bg-transparent shrink-0"
-          style={{
-            width: isNative ? '100%' : `${Math.max(40, width || 728)}px`,
-            maxWidth: isNative ? '960px' : '100%',
-            height: `${frameHeight}px`,
-          }}
+          code={trimmed}
+          width={safeWidth}
+          height={safeHeight}
         />
-      </div>
+      )}
     </aside>
   );
 }
@@ -126,6 +226,7 @@ export function AdsterraGlobalScripts({ config }: AdsterraGlobalScriptsProps) {
       script.async = true;
       script.setAttribute('data-cfasync', 'false');
       script.setAttribute('data-fv-ad-slot', item.id);
+      script.referrerPolicy = 'no-referrer-when-downgrade';
       script.src = item.src;
       document.body.appendChild(script);
       created.push(script);

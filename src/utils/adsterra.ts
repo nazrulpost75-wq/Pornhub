@@ -180,9 +180,39 @@ export function normalizeAdSnippetUrls(rawCode: string): string {
     .replace(/(href\s*=\s*["'])\/\//gi, '$1https://');
 }
 
+export interface ParsedNativeBannerSnippet {
+  scriptSrc: string;
+  containerId: string;
+  fetchPriority?: 'high' | 'low' | 'auto';
+}
+
 /**
- * Wraps an Adsterra banner or native snippet in a self-contained HTML document
- * intended for a sandboxed iframe (without allow-same-origin).
+ * Safely parses an Adsterra Native Banner snippet into its verified https:// script URL
+ * and target container <div> ID so it can be mounted directly in the DOM without innerHTML.
+ */
+export function parseNativeBannerSnippet(rawCode: string): ParsedNativeBannerSnippet | null {
+  const trimmed = rawCode.trim();
+  if (!trimmed) return null;
+
+  const scriptSrc = extractHttpsScriptUrl(trimmed);
+  if (!scriptSrc) return null;
+
+  const idMatch = trimmed.match(/<div\b[^>]*\bid\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
+  const containerId = (idMatch?.[1] || idMatch?.[2] || idMatch?.[3] || '').trim();
+  if (!containerId || !/^[a-zA-Z0-9_-]{3,128}$/.test(containerId)) return null;
+
+  const fpMatch = trimmed.match(/\bfetchpriority\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
+  const rawFp = (fpMatch?.[1] || fpMatch?.[2] || fpMatch?.[3] || '').toLowerCase();
+  const fetchPriority =
+    rawFp === 'high' || rawFp === 'low' || rawFp === 'auto' ? rawFp : undefined;
+
+  return { scriptSrc, containerId, fetchPriority };
+}
+
+/**
+ * Wraps an Adsterra banner snippet in a clean HTML document intended for a
+ * same-origin dynamic iframe (via contentDocument.write) so Adsterra scripts
+ * receive the real site origin, referrer, cookies, and isolated window.atOptions.
  */
 export function buildAdFrameSrcDoc(rawCode: string): string {
   const safeBody = normalizeAdSnippetUrls(rawCode.trim());
@@ -198,13 +228,12 @@ export function buildAdFrameSrcDoc(rawCode: string): string {
       padding: 0;
       background: transparent;
       overflow: hidden;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      min-height: 100%;
-      width: 100%;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      color: #94a3b8;
+      text-align: center;
+    }
+    iframe {
+      border: 0;
+      display: block;
+      margin: 0 auto;
     }
   </style>
 </head>
