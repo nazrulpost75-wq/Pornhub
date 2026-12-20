@@ -151,7 +151,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['settingKey', 'settingValue', 'updatedAt'])
         && data.settingKey is string
         && data.settingKey == docKey
-        && data.settingKey in ['websiteName', 'logoText', 'tagline', 'footerText', 'aboutSection']
+        && data.settingKey in ['websiteName', 'logoText', 'tagline', 'footerText', 'aboutSection', 'adsterraConfig']
         && data.settingValue is string && data.settingValue.size() <= 10000
         && data.updatedAt is timestamp;
     }
@@ -220,8 +220,8 @@ service cloud.firestore {
 
     // Collection: websiteSettings
     match /websiteSettings/{settingKey} {
-      allow get: if isValidId(settingKey) && settingKey in ['websiteName', 'logoText', 'tagline', 'footerText', 'aboutSection'];
-      allow list: if existing().settingKey in ['websiteName', 'logoText', 'tagline', 'footerText', 'aboutSection'];
+      allow get: if isValidId(settingKey) && settingKey in ['websiteName', 'logoText', 'tagline', 'footerText', 'aboutSection', 'adsterraConfig'];
+      allow list: if existing().settingKey in ['websiteName', 'logoText', 'tagline', 'footerText', 'aboutSection', 'adsterraConfig'];
 
       allow create: if isValidId(settingKey)
         && isValidWebsiteSetting(incoming(), settingKey)

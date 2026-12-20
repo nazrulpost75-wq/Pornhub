@@ -9,10 +9,18 @@ service firebase.storage {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    // Matches the project's named Firestore database ID from firebase-applet-config.json.
+    // Update the database segment below if deploying against a different Firestore database ID.
+    function hasAdminRoleDoc() {
+      let rolePath = /databases/ai-studio-da2fbaff-ce0f-4349-a9aa-4867c39c34f0/documents/adminRoles/$(request.auth.uid);
+      return firestore.exists(rolePath)
+        && firestore.get(rolePath).data.role in ['admin', 'superadmin'];
+    }
+
     function isAdmin() {
       return isVerified() && (
         request.auth.token.email == 'riadkhan75555555@gmail.com'
-        || firestore.exists(/databases/(default)/documents/adminRoles/$(request.auth.uid))
+        || hasAdminRoleDoc()
       );
     }
 
@@ -20,7 +28,7 @@ service firebase.storage {
       return request.resource != null
         && request.resource.size > 0
         && request.resource.size <= 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp|avif)');
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
     }
 
     // Profile portraits and gallery photos

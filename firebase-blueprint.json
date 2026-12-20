@@ -193,7 +193,8 @@
             "logoText",
             "tagline",
             "footerText",
-            "aboutSection"
+            "aboutSection",
+            "adsterraConfig"
           ]
         },
         "settingValue": {

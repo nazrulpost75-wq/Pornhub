@@ -70,12 +70,36 @@ export interface AdminRoleRecord {
   createdAt?: unknown;
 }
 
+export interface AdsterraBannerSlot {
+  enabled: boolean;
+  width: number;
+  height: number;
+  code: string;
+}
+
+export interface AdsterraNativeSlot {
+  enabled: boolean;
+  code: string;
+}
+
+export interface AdsterraConfig {
+  enabled: boolean;
+  topBanner: AdsterraBannerSlot;
+  inFeedNative: AdsterraNativeSlot;
+  footerBanner: AdsterraBannerSlot;
+  smartlinkUrl: string;
+  smartlinkLabel: string;
+  socialBarScriptUrl: string;
+  popunderScriptUrl: string;
+}
+
 export type WebsiteSettingKey =
   | 'websiteName'
   | 'logoText'
   | 'tagline'
   | 'footerText'
-  | 'aboutSection';
+  | 'aboutSection'
+  | 'adsterraConfig';
 
 export interface WebsiteSettings {
   websiteName: string;
@@ -83,6 +107,7 @@ export interface WebsiteSettings {
   tagline: string;
   footerText: string;
   aboutSection: string;
+  adsterraConfig: AdsterraConfig;
 }
 
 export interface ActivityLogRecord {
@@ -93,6 +118,30 @@ export interface ActivityLogRecord {
   createdAt?: unknown;
 }
 
+export const DEFAULT_ADSTERRA_CONFIG: AdsterraConfig = {
+  enabled: false,
+  topBanner: {
+    enabled: false,
+    width: 728,
+    height: 90,
+    code: '',
+  },
+  inFeedNative: {
+    enabled: false,
+    code: '',
+  },
+  footerBanner: {
+    enabled: false,
+    width: 728,
+    height: 90,
+    code: '',
+  },
+  smartlinkUrl: '',
+  smartlinkLabel: 'Sponsored Partner',
+  socialBarScriptUrl: '',
+  popunderScriptUrl: '',
+};
+
 export const DEFAULT_WEBSITE_SETTINGS: WebsiteSettings = {
   websiteName: 'FAMOUSVERSE',
   logoText: 'FAMOUSVERSE',
@@ -100,6 +149,7 @@ export const DEFAULT_WEBSITE_SETTINGS: WebsiteSettings = {
   footerText: 'FAMOUSVERSE — Curated biographical portraits and historical records.',
   aboutSection:
     'FAMOUSVERSE is a global directory dedicated to preserving and presenting the lives of remarkable scientists, inventors, mathematicians, artists, and thinkers. Every published biography is structured for clarity—bringing together verified dates, formative years, major milestones, primary quotes, archival imagery, and direct references without distraction.\n\nOur editorial workflow draws from established historical scholarship and open public archives including Wikipedia, Wikidata, and Wikimedia Commons. Every imported entry undergoes human review prior to publication to uphold factual accuracy and clear image attribution.',
+  adsterraConfig: DEFAULT_ADSTERRA_CONFIG,
 };
 
 export const BLUEPRINT_LIMITS = {

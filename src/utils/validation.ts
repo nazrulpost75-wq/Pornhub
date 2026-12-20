@@ -194,3 +194,47 @@ export function formatDateValue(value: unknown): string {
 export function formatCompactNumber(num: number): string {
   return new Intl.NumberFormat('en-US').format(num);
 }
+
+/**
+ * Case-insensitive multi-token search matcher across core biographical fields.
+ * Every whitespace-separated token must match at least one searchable field.
+ */
+export function matchesProfileSearch(
+  profile: {
+    id?: string;
+    fullName?: string;
+    alternativeNames?: string[];
+    nickname?: string;
+    profession?: string;
+    country?: string;
+    nationality?: string;
+    birthplace?: string;
+    shortBio?: string;
+  },
+  rawQuery: string
+): boolean {
+  const tokens = rawQuery
+    .toLowerCase()
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  const haystack = [
+    profile.fullName,
+    profile.nickname,
+    profile.profession,
+    profile.country,
+    profile.nationality,
+    profile.birthplace,
+    profile.shortBio,
+    profile.id,
+    ...(profile.alternativeNames ?? []),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  return tokens.every((token) => haystack.includes(token));
+}
+

@@ -1,7 +1,9 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Download,
+  ExternalLink,
   Eye,
   Loader2,
   Plus,
@@ -9,7 +11,12 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { uploadPersonImage } from '../firebase/storage';
+import { firebaseConfig } from '../firebase/config';
+import {
+  checkStorageBucketHealth,
+  uploadPersonImage,
+  type StorageBucketHealth,
+} from '../firebase/storage';
 import { importFromOpenArchives } from '../services/openArchiveImport';
 import type {
   GalleryItem,
@@ -20,7 +27,7 @@ import type {
   ReferenceItem,
   TimelineItem,
 } from '../types/profile';
-import { slugifyPersonId } from '../utils/validation';
+import { sanitizeUrl, slugifyPersonId } from '../utils/validation';
 
 interface ProfileEditorProps {
   initialProfile: PersonProfile | null;
@@ -124,10 +131,31 @@ export function ProfileEditor({
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
-  // Upload state
+  // Upload & media URL state
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadingGallery, setUploadingGallery] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [galleryError, setGalleryError] = useState<string | null>(null);
+  const [previewBroken, setPreviewBroken] = useState(false);
+  const [bucketHealth, setBucketHealth] = useState<StorageBucketHealth | null>(null);
+  const [newGalleryUrl, setNewGalleryUrl] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void checkStorageBucketHealth().then((health) => {
+      if (!cancelled) {
+        setBucketHealth(health);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    setPreviewBroken(false);
+  }, [form.profilePhoto]);
 
   const updateField = <K extends keyof PersonFormInput>(key: K, value: PersonFormInput[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -187,17 +215,19 @@ export function ProfileEditor({
     event.target.value = '';
     if (!file) return;
     setUploadingPhoto(true);
+    setPhotoError(null);
     setFormError(null);
     try {
       const targetId = initialProfile?.id || slugifyPersonId(form.fullName || 'draft');
       const url = await uploadPersonImage(targetId, file, 'portrait');
       updateField('profilePhoto', url);
+      setPreviewBroken(false);
     } catch (err) {
-      setFormError(
+      const message =
         err instanceof Error
-          ? `${err.message} (You can also paste a verified image URL directly.)`
-          : 'Upload failed. Ensure Firebase Storage is enabled in your console.'
-      );
+          ? err.message
+          : 'Upload failed. Ensure Firebase Storage is enabled in your console or paste an image URL.';
+      setPhotoError(message);
     } finally {
       setUploadingPhoto(false);
     }
@@ -208,6 +238,7 @@ export function ProfileEditor({
     event.target.value = '';
     if (!file) return;
     setUploadingGallery(true);
+    setGalleryError(null);
     setFormError(null);
     try {
       const targetId = initialProfile?.id || slugifyPersonId(form.fullName || 'draft');
@@ -217,14 +248,28 @@ export function ProfileEditor({
         { url, caption: '', attribution: '', license: '' },
       ]);
     } catch (err) {
-      setFormError(
+      const message =
         err instanceof Error
-          ? `${err.message} (You can also add a gallery URL directly.)`
-          : 'Gallery upload failed.'
-      );
+          ? err.message
+          : 'Gallery upload failed. You can add a direct image URL instead.';
+      setGalleryError(message);
     } finally {
       setUploadingGallery(false);
     }
+  };
+
+  const handleAddGalleryUrl = () => {
+    const cleaned = sanitizeUrl(newGalleryUrl);
+    if (!cleaned) {
+      setGalleryError('Enter a valid http:// or https:// image URL (or /src/assets/... path).');
+      return;
+    }
+    setGalleryError(null);
+    updateField('gallery', [
+      ...(form.gallery ?? []),
+      { url: cleaned, caption: '', attribution: '', license: '' },
+    ]);
+    setNewGalleryUrl('');
   };
 
   const handleSubmit = async (event: FormEvent) => {
@@ -551,16 +596,18 @@ export function ProfileEditor({
         <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">Profile Photo</h2>
         <div className="flex flex-col sm:flex-row gap-5 items-start">
           <div className="w-28 aspect-[3/4] rounded-xl overflow-hidden border border-[#94A3B8]/18 bg-[#070B18] shrink-0">
-            {form.profilePhoto ? (
+            {form.profilePhoto && !previewBroken && sanitizeUrl(form.profilePhoto) ? (
               <img
-                src={form.profilePhoto}
+                src={sanitizeUrl(form.profilePhoto)}
                 alt="Profile preview"
                 referrerPolicy="no-referrer"
+                onLoad={() => setPreviewBroken(false)}
+                onError={() => setPreviewBroken(true)}
                 className="w-full h-full object-cover object-top"
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center text-xs text-[#94A3B8] p-2 text-center">
-                No photo
+                {form.profilePhoto && previewBroken ? 'Image failed to load' : 'No photo'}
               </div>
             )}
           </div>
@@ -570,29 +617,71 @@ export function ProfileEditor({
               <input
                 type="text"
                 value={form.profilePhoto ?? ''}
-                onChange={(e) => updateField('profilePhoto', e.target.value)}
+                onChange={(e) => {
+                  setPhotoError(null);
+                  updateField('profilePhoto', e.target.value);
+                }}
                 placeholder="https://... or /src/assets/images/..."
                 className="fv-input w-full rounded-xl px-3.5 py-2.5 text-sm"
               />
             </label>
-            <label className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium border border-[#94A3B8]/25 bg-[#070B18]/60 hover:border-[#00E5FF]/50 text-[#E2E8F0] cursor-pointer transition-colors">
-              {uploadingPhoto ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00E5FF]" />
-              ) : (
-                <Upload className="w-3.5 h-3.5 text-[#7DD3FC]" />
-              )}
-              {uploadingPhoto ? 'Compressing & Uploading…' : 'Upload Portrait to Storage'}
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/avif"
-                onChange={(e) => void handlePortraitUpload(e)}
-                className="hidden"
-                disabled={uploadingPhoto}
-              />
-            </label>
+            {form.profilePhoto && form.profilePhoto.trim().length > 0 && !sanitizeUrl(form.profilePhoto) && (
+              <p className="text-xs text-amber-300" role="alert">
+                Use a valid http://, https://, or /src/assets/... image URL.
+              </p>
+            )}
+            {form.profilePhoto && previewBroken && (
+              <p className="text-xs text-amber-300" role="alert">
+                Could not load preview from this URL. Verify the link points directly to an image file.
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium border border-[#94A3B8]/25 bg-[#070B18]/60 hover:border-[#00E5FF]/50 text-[#E2E8F0] cursor-pointer transition-colors">
+                {uploadingPhoto ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00E5FF]" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5 text-[#7DD3FC]" />
+                )}
+                {uploadingPhoto ? 'Compressing & Uploading…' : 'Upload Portrait to Storage'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                  onChange={(e) => void handlePortraitUpload(e)}
+                  className="hidden"
+                  disabled={uploadingPhoto}
+                />
+              </label>
+            </div>
             <p className="text-[11px] text-[#94A3B8]">
-              Images are automatically compressed to WebP before upload (max 5 MB).
+              Supports JPG, JPEG, PNG, and WEBP (auto-compressed, max 5 MB). You can also paste any direct image URL above.
             </p>
+            {photoError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-rose-400/40 bg-rose-950/40 px-3.5 py-2.5 text-xs text-rose-200 leading-relaxed"
+              >
+                {photoError}
+              </div>
+            )}
+            {bucketHealth && !bucketHealth.ok && !photoError && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-950/25 px-3.5 py-2.5 text-xs text-amber-200/90 leading-relaxed">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                <div className="space-y-1">
+                  <p>{bucketHealth.message}</p>
+                  {firebaseConfig.projectId && (
+                    <a
+                      href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/storage`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[#7DD3FC] hover:text-[#00E5FF] underline underline-offset-2"
+                    >
+                      Open Firebase Storage Console
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -793,10 +882,10 @@ export function ProfileEditor({
               ) : (
                 <Upload className="w-3.5 h-3.5" />
               )}
-              Upload Photo
+              {uploadingGallery ? 'Uploading…' : 'Upload Photo'}
               <input
                 type="file"
-                accept="image/jpeg,image/png,image/webp,image/avif"
+                accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
                 onChange={(e) => void handleGalleryUpload(e)}
                 className="hidden"
                 disabled={uploadingGallery}
@@ -812,10 +901,49 @@ export function ProfileEditor({
               }
               className="inline-flex items-center gap-1.5 text-xs font-medium text-[#7DD3FC] hover:text-[#00E5FF] cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" /> Add URL
+              <Plus className="w-3.5 h-3.5" /> Add Row
             </button>
           </div>
         </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={newGalleryUrl}
+            onChange={(e) => {
+              setNewGalleryUrl(e.target.value);
+              if (galleryError) setGalleryError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAddGalleryUrl();
+              }
+            }}
+            placeholder="Paste direct image URL (https://...) as an alternative to upload"
+            className="fv-input flex-1 rounded-xl px-3.5 py-2 text-xs"
+          />
+          <button
+            type="button"
+            onClick={handleAddGalleryUrl}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium border border-[#00E5FF]/40 bg-[#00E5FF]/10 text-[#7DD3FC] hover:bg-[#00E5FF]/20 transition-colors cursor-pointer shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add Image URL
+          </button>
+        </div>
+        <p className="text-[11px] text-[#94A3B8]">
+          Uploads support JPG, JPEG, PNG, and WEBP (max 5 MB). Pasting a direct image URL works without Firebase Storage.
+        </p>
+
+        {galleryError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-rose-400/40 bg-rose-950/40 px-3.5 py-2.5 text-xs text-rose-200 leading-relaxed"
+          >
+            {galleryError}
+          </div>
+        )}
 
         {(form.gallery ?? []).map((item, idx) => (
           <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start pt-3 border-t border-[#94A3B8]/10">

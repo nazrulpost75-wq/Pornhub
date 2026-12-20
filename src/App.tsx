@@ -3,6 +3,11 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import {
+  AdsterraFrameAd,
+  AdsterraGlobalScripts,
+  AdsterraSmartlink,
+} from './components/AdsterraAds';
 import { Home } from './pages/Home';
 import { About } from './pages/About';
 import { Admin } from './pages/Admin';
@@ -60,6 +65,11 @@ export default function App() {
     );
   }
 
+  const ads = settings.adsterraConfig;
+  const showFooterBanner =
+    ads.enabled && ads.footerBanner.enabled && ads.footerBanner.code.trim().length > 0;
+  const showSmartlink = ads.enabled && ads.smartlinkUrl.trim().length > 0;
+
   return (
     <ErrorBoundary>
       <div className="min-h-screen fv-canvas flex flex-col">
@@ -77,11 +87,29 @@ export default function App() {
           )}
         </div>
 
+        {(showFooterBanner || showSmartlink) && (
+          <div className="mx-auto w-full max-w-[1320px] px-4 sm:px-6 lg:px-8 pb-8 space-y-5">
+            {showFooterBanner && (
+              <AdsterraFrameAd
+                title="Footer Banner"
+                code={ads.footerBanner.code}
+                width={ads.footerBanner.width}
+                height={ads.footerBanner.height}
+                variant="banner"
+              />
+            )}
+            {showSmartlink && (
+              <AdsterraSmartlink url={ads.smartlinkUrl} label={ads.smartlinkLabel} />
+            )}
+          </div>
+        )}
+
         <Footer
           logoText={settings.logoText}
           footerText={settings.footerText}
           onNavigate={navigate}
         />
+        <AdsterraGlobalScripts config={ads} />
         <OfflineIndicator />
       </div>
     </ErrorBoundary>

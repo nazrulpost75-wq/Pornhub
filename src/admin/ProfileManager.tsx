@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Eye, Pencil, Plus, Star, Trash2 } from 'lucide-react';
+import { Eye, Pencil, Plus, Search, Star, Trash2, X } from 'lucide-react';
 import type { PersonProfile } from '../types/profile';
-import { formatCompactNumber } from '../utils/validation';
+import { formatCompactNumber, matchesProfileSearch } from '../utils/validation';
 
 interface ProfileManagerProps {
   people: PersonProfile[];
@@ -27,12 +27,14 @@ export function ProfileManager({
   onDelete,
 }: ProfileManagerProps) {
   const [tab, setTab] = useState<StatusTab>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [pendingDelete, setPendingDelete] = useState<PersonProfile | null>(null);
 
   const filtered = people.filter((person) => {
-    if (tab === 'published') return person.isPublished;
-    if (tab === 'drafts') return !person.isPublished;
-    if (tab === 'featured') return person.isFeatured;
+    if (tab === 'published' && !person.isPublished) return false;
+    if (tab === 'drafts' && person.isPublished) return false;
+    if (tab === 'featured' && !person.isFeatured) return false;
+    if (searchQuery.trim() && !matchesProfileSearch(person, searchQuery)) return false;
     return true;
   });
 
@@ -65,25 +67,54 @@ export function ProfileManager({
         </button>
       </div>
 
-      {/* Segmented status selector */}
-      <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0B1220] border border-[#94A3B8]/16">
-        {tabs.map((item) => {
-          const active = tab === item.id;
-          return (
+      {/* Segmented status selector + search */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0B1220] border border-[#94A3B8]/16">
+          {tabs.map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#14233C] text-[#F8FAFC]'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                }`}
+              >
+                {item.label} <span className="tabular-nums text-[#94A3B8] ml-1">{item.count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative w-full md:w-72">
+          <Search
+            className="w-3.5 h-3.5 text-[#00E5FF]/80 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            role="searchbox"
+            inputMode="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter by name, country, ID..."
+            aria-label="Search profiles in admin manager"
+            className="fv-input w-full rounded-lg pl-9 pr-8 py-2 font-mono text-xs"
+          />
+          {searchQuery && (
             <button
-              key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                active
-                  ? 'bg-[#14233C] text-[#F8FAFC]'
-                  : 'text-[#94A3B8] hover:text-[#F8FAFC]'
-              }`}
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear filter"
+              className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded flex items-center justify-center text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
             >
-              {item.label} <span className="tabular-nums text-[#94A3B8] ml-1">{item.count}</span>
+              <X className="w-3 h-3" />
             </button>
-          );
-        })}
+          )}
+        </div>
       </div>
 
       {/* Profiles Table */}
@@ -91,15 +122,27 @@ export function ProfileManager({
         {filtered.length === 0 ? (
           <div className="p-10 text-center space-y-3">
             <p className="text-sm text-[#94A3B8]">
-              No profiles match this view.
+              {searchQuery.trim()
+                ? `No profiles match "${searchQuery.trim()}".`
+                : 'No profiles match this view.'}
             </p>
-            <button
-              type="button"
-              onClick={onCreateNew}
-              className="fv-btn-primary rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
-            >
-              Add First Profile
-            </button>
+            {searchQuery.trim() ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="fv-glass rounded-lg px-4 py-2 text-xs font-medium text-[#7DD3FC] border border-[#00E5FF]/35 hover:border-[#00E5FF] cursor-pointer"
+              >
+                Clear Search
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onCreateNew}
+                className="fv-btn-primary rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Add First Profile
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">

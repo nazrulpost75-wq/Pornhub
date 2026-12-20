@@ -29,6 +29,7 @@ import {
   type WebsiteSettings,
 } from '../types/profile';
 import { ensureValidId, sanitizePersonPayload, slugifyPersonId } from '../utils/validation';
+import { parseAdsterraConfig, serializeAdsterraConfig } from '../utils/adsterra';
 
 export enum OperationType {
   CREATE = 'create',
@@ -205,6 +206,49 @@ export async function fetchPublishedPeoplePage(
   }
 }
 
+export async function fetchAllPublishedPeople(maxItems = 150): Promise<PersonProfile[]> {
+  const path = 'people';
+  try {
+    const q = query(
+      collection(db, path),
+      where('isPublished', '==', true),
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(maxItems)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map(mapPersonDoc);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (msg.includes('index') || msg.includes('createdat')) {
+      try {
+        const fallbackQ = query(
+          collection(db, path),
+          where('isPublished', '==', true),
+          limit(maxItems)
+        );
+        const snap = await getDocs(fallbackQ);
+        const all = snap.docs.map(mapPersonDoc);
+        all.sort((a, b) => {
+          const at =
+            a.createdAt && typeof a.createdAt === 'object' && 'seconds' in a.createdAt
+              ? Number((a.createdAt as { seconds: number }).seconds)
+              : 0;
+          const bt =
+            b.createdAt && typeof b.createdAt === 'object' && 'seconds' in b.createdAt
+              ? Number((b.createdAt as { seconds: number }).seconds)
+              : 0;
+          return bt - at;
+        });
+        return all;
+      } catch (fallbackError) {
+        handleFirestoreError(fallbackError, OperationType.LIST, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export async function incrementProfileView(personId: string): Promise<boolean> {
   const safeId = ensureValidId(personId);
   const sessionKey = `fv_viewed_${safeId}`;
@@ -236,26 +280,35 @@ const SETTING_KEYS: WebsiteSettingKey[] = [
   'tagline',
   'footerText',
   'aboutSection',
+  'adsterraConfig',
 ];
 
 export async function fetchWebsiteSettings(): Promise<WebsiteSettings> {
   const path = 'websiteSettings';
   try {
     const snap = await getDocs(
-      query(collection(db, path), where('settingKey', 'in', SETTING_KEYS), limit(10))
+      query(collection(db, path), where('settingKey', 'in', SETTING_KEYS), limit(12))
     );
-    const merged: WebsiteSettings = { ...DEFAULT_WEBSITE_SETTINGS };
+    const merged: WebsiteSettings = {
+      ...DEFAULT_WEBSITE_SETTINGS,
+      adsterraConfig: parseAdsterraConfig(null),
+    };
     snap.docs.forEach((d) => {
       const data = d.data() as { settingKey?: WebsiteSettingKey; settingValue?: string };
       if (data.settingKey && SETTING_KEYS.includes(data.settingKey) && typeof data.settingValue === 'string') {
-        if (data.settingValue.trim().length > 0) {
+        if (data.settingKey === 'adsterraConfig') {
+          merged.adsterraConfig = parseAdsterraConfig(data.settingValue);
+        } else if (data.settingValue.trim().length > 0) {
           merged[data.settingKey] = data.settingValue;
         }
       }
     });
     return merged;
   } catch {
-    return { ...DEFAULT_WEBSITE_SETTINGS };
+    return {
+      ...DEFAULT_WEBSITE_SETTINGS,
+      adsterraConfig: parseAdsterraConfig(null),
+    };
   }
 }
 
@@ -273,10 +326,20 @@ export async function saveWebsiteSetting(key: WebsiteSettingKey, value: string):
 }
 
 export async function saveAllWebsiteSettings(settings: WebsiteSettings, adminId: string): Promise<void> {
-  await Promise.all(
-    SETTING_KEYS.map((key) => saveWebsiteSetting(key, settings[key] ?? DEFAULT_WEBSITE_SETTINGS[key]))
+  const serializedAds = serializeAdsterraConfig(settings.adsterraConfig);
+  await Promise.all([
+    saveWebsiteSetting('websiteName', settings.websiteName ?? DEFAULT_WEBSITE_SETTINGS.websiteName),
+    saveWebsiteSetting('logoText', settings.logoText ?? DEFAULT_WEBSITE_SETTINGS.logoText),
+    saveWebsiteSetting('tagline', settings.tagline ?? DEFAULT_WEBSITE_SETTINGS.tagline),
+    saveWebsiteSetting('footerText', settings.footerText ?? DEFAULT_WEBSITE_SETTINGS.footerText),
+    saveWebsiteSetting('aboutSection', settings.aboutSection ?? DEFAULT_WEBSITE_SETTINGS.aboutSection),
+    saveWebsiteSetting('adsterraConfig', serializedAds),
+  ]);
+  await recordActivityLog(
+    adminId,
+    'Updated Website Settings',
+    `Saved site branding, about copy, and Adsterra settings (${settings.adsterraConfig.enabled ? 'ads enabled' : 'ads off'}).`
   );
-  await recordActivityLog(adminId, 'Updated Website Settings', 'Saved site branding, tagline, footer, and about section copy.');
 }
 
 // ==========================================
