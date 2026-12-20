@@ -1,0 +1,262 @@
+{
+  "entities": {
+    "Person": {
+      "title": "Person",
+      "description": "A published or draft biography profile in the FAMOUSVERSE global directory.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Document identifier matching the Firestore doc ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Full public name of the personality.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "alternativeNames": {
+          "type": "array",
+          "description": "Alternative spellings or official names (bounded to 12 entries)."
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Common nickname or epithet.",
+          "maxLength": 120
+        },
+        "profilePhoto": {
+          "type": "string",
+          "description": "URL or bundled asset path for the primary portrait.",
+          "maxLength": 1000
+        },
+        "gallery": {
+          "type": "array",
+          "description": "Bounded list of gallery photo items (up to 16) with url, caption, attribution, and license."
+        },
+        "birthDate": {
+          "type": "string",
+          "description": "Birth date string.",
+          "maxLength": 80
+        },
+        "deathDate": {
+          "type": "string",
+          "description": "Death date string if deceased.",
+          "maxLength": 80
+        },
+        "birthplace": {
+          "type": "string",
+          "description": "City or region of birth.",
+          "maxLength": 180
+        },
+        "nationality": {
+          "type": "string",
+          "description": "Historical or legal nationality.",
+          "maxLength": 120
+        },
+        "country": {
+          "type": "string",
+          "description": "Primary associated country displayed on profile cards.",
+          "maxLength": 120
+        },
+        "profession": {
+          "type": "string",
+          "description": "Primary profession or field displayed on profile cards.",
+          "maxLength": 160
+        },
+        "shortBio": {
+          "type": "string",
+          "description": "Concise summary shown at the top of the profile popup.",
+          "maxLength": 600
+        },
+        "biography": {
+          "type": "string",
+          "description": "Main biographical narrative.",
+          "maxLength": 15000
+        },
+        "earlyLife": {
+          "type": "string",
+          "description": "Early life and upbringing.",
+          "maxLength": 8000
+        },
+        "education": {
+          "type": "string",
+          "description": "Academic training and education.",
+          "maxLength": 5000
+        },
+        "career": {
+          "type": "string",
+          "description": "Career trajectory and notable works.",
+          "maxLength": 10000
+        },
+        "achievements": {
+          "type": "array",
+          "description": "Bounded list of key achievements (up to 25 items)."
+        },
+        "awards": {
+          "type": "array",
+          "description": "Bounded list of honors and awards (up to 25 items)."
+        },
+        "family": {
+          "type": "string",
+          "description": "Publicly documented family details.",
+          "maxLength": 3000
+        },
+        "famousQuotes": {
+          "type": "array",
+          "description": "Bounded list of attributed quotes (up to 15 items)."
+        },
+        "timeline": {
+          "type": "array",
+          "description": "Bounded list of chronological milestone objects (up to 30 items)."
+        },
+        "references": {
+          "type": "array",
+          "description": "Bounded list of source reference objects (up to 25 items)."
+        },
+        "links": {
+          "type": "array",
+          "description": "Bounded list of clickable external profile link objects (up to 20 items) with label and url."
+        },
+        "isFeatured": {
+          "type": "boolean",
+          "description": "Whether the profile is marked as featured."
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether the profile is publicly visible on the homepage."
+        },
+        "views": {
+          "type": "integer",
+          "description": "Cumulative popup view count."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "id",
+        "fullName",
+        "profession",
+        "country",
+        "isFeatured",
+        "isPublished",
+        "views",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Authorizes a Firebase user UID as an administrator.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role tier granted to the user.",
+          "enum": ["admin", "superadmin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when role was granted."
+        }
+      },
+      "required": ["userId", "role", "createdAt"]
+    },
+    "WebsiteSetting": {
+      "title": "WebsiteSetting",
+      "description": "Site-wide branding and content configuration entry.",
+      "type": "object",
+      "properties": {
+        "settingKey": {
+          "type": "string",
+          "description": "Allowed configuration key.",
+          "enum": [
+            "websiteName",
+            "logoText",
+            "tagline",
+            "footerText",
+            "aboutSection"
+          ]
+        },
+        "settingValue": {
+          "type": "string",
+          "description": "Text value for the setting.",
+          "maxLength": 10000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when setting was updated."
+        }
+      },
+      "required": ["settingKey", "settingValue", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit log record for administrative mutations.",
+      "type": "object",
+      "properties": {
+        "adminId": {
+          "type": "string",
+          "description": "UID of the administrator performing the action.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "description": "Short action name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "details": {
+          "type": "string",
+          "description": "Contextual summary of the action.",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when recorded."
+        }
+      },
+      "required": ["adminId", "action", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/people/{personId}": {
+      "schema": { "$ref": "#/entities/Person" },
+      "description": "Stores famous-person biographies. Public users can read only published records and increment views by exactly 1; admins have full control."
+    },
+    "/adminRoles/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Stores authorized administrator role assignments. Readable by the owning signed-in user or admins; writable only by verified admins."
+    },
+    "/websiteSettings/{settingKey}": {
+      "schema": { "$ref": "#/entities/WebsiteSetting" },
+      "description": "Stores public site branding and about copy. Readable publicly; writable only by verified admins."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Stores immutable admin audit entries. Readable and creatable only by verified admins."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "FAMOUSVERSE",
+  "description": "Discover the stories behind the world's most remarkable people in a global famous-person directory.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

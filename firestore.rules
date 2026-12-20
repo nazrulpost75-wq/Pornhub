@@ -1,0 +1,253 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared security primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'riadkhan75555555@gmail.com'
+        || (
+          exists(/databases/$(database)/documents/adminRoles/$(request.auth.uid))
+          && get(/databases/$(database)/documents/adminRoles/$(request.auth.uid)).data.role in ['admin', 'superadmin']
+        )
+      );
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalStringList(data, field, maxItems) {
+      return !(field in data)
+        || (
+          data[field] is list
+          && data[field].size() <= maxItems
+          && (data[field].size() == 0 || data[field][0] is string)
+        );
+    }
+
+    function isOptionalMapList(data, field, maxItems) {
+      return !(field in data)
+        || (
+          data[field] is list
+          && data[field].size() <= maxItems
+          && (data[field].size() == 0 || data[field][0] is map)
+        );
+    }
+
+    function isValidPerson(data) {
+      return data.keys().hasAll([
+          'id',
+          'fullName',
+          'profession',
+          'country',
+          'isFeatured',
+          'isPublished',
+          'views',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'fullName',
+          'alternativeNames',
+          'nickname',
+          'profilePhoto',
+          'gallery',
+          'birthDate',
+          'deathDate',
+          'birthplace',
+          'nationality',
+          'country',
+          'profession',
+          'shortBio',
+          'biography',
+          'earlyLife',
+          'education',
+          'career',
+          'achievements',
+          'awards',
+          'family',
+          'famousQuotes',
+          'timeline',
+          'references',
+          'links',
+          'isFeatured',
+          'isPublished',
+          'views',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 160
+        && data.profession is string && data.profession.size() <= 160
+        && data.country is string && data.country.size() <= 120
+        && data.isFeatured is bool
+        && data.isPublished is bool
+        && data.views is int && data.views >= 0 && data.views <= 1000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isOptionalStringList(data, 'alternativeNames', 12)
+        && isOptionalString(data, 'nickname', 120)
+        && isOptionalString(data, 'profilePhoto', 1000)
+        && isOptionalMapList(data, 'gallery', 16)
+        && isOptionalString(data, 'birthDate', 80)
+        && isOptionalString(data, 'deathDate', 80)
+        && isOptionalString(data, 'birthplace', 180)
+        && isOptionalString(data, 'nationality', 120)
+        && isOptionalString(data, 'shortBio', 600)
+        && isOptionalString(data, 'biography', 15000)
+        && isOptionalString(data, 'earlyLife', 8000)
+        && isOptionalString(data, 'education', 5000)
+        && isOptionalString(data, 'career', 10000)
+        && isOptionalStringList(data, 'achievements', 25)
+        && isOptionalStringList(data, 'awards', 25)
+        && isOptionalString(data, 'family', 3000)
+        && isOptionalMapList(data, 'famousQuotes', 15)
+        && isOptionalMapList(data, 'timeline', 30)
+        && isOptionalMapList(data, 'references', 25)
+        && isOptionalMapList(data, 'links', 20);
+    }
+
+    function isValidAdminRole(data, docUserId) {
+      return data.keys().hasAll(['userId', 'role', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'role', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == docUserId
+        && data.role is string && data.role in ['admin', 'superadmin']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWebsiteSetting(data, docKey) {
+      return data.keys().hasAll(['settingKey', 'settingValue', 'updatedAt'])
+        && data.keys().hasOnly(['settingKey', 'settingValue', 'updatedAt'])
+        && data.settingKey is string
+        && data.settingKey == docKey
+        && data.settingKey in ['websiteName', 'logoText', 'tagline', 'footerText', 'aboutSection']
+        && data.settingValue is string && data.settingValue.size() <= 10000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['adminId', 'action', 'details', 'createdAt'])
+        && data.keys().hasOnly(['adminId', 'action', 'details', 'createdAt'])
+        && isValidId(data.adminId)
+        && data.adminId == request.auth.uid
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && data.details is string && data.details.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    // Collection: people
+    match /people/{personId} {
+      allow get: if isValidId(personId) && (existing().isPublished == true || isAdmin());
+      allow list: if existing().isPublished == true || isAdmin();
+
+      allow create: if isValidId(personId)
+        && isValidPerson(incoming())
+        && incoming().id == personId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isValidId(personId)
+        && isValidPerson(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Tier 1: Authorized Admin full update
+          (
+            isAdmin()
+            && incoming().updatedAt == request.time
+          )
+          // Tier 2: Public atomic view counter (+1 only on published profile)
+          || (
+            existing().isPublished == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['views'])
+            && incoming().views == existing().views + 1
+          )
+        );
+
+      allow delete: if isValidId(personId) && isAdmin();
+    }
+
+    // Collection: adminRoles
+    match /adminRoles/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isValidAdminRole(incoming(), userId)
+        && incoming().createdAt == request.time
+        && isAdmin();
+
+      allow update: if isValidId(userId)
+        && isValidAdminRole(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && isAdmin();
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Collection: websiteSettings
+    match /websiteSettings/{settingKey} {
+      allow get: if isValidId(settingKey) && settingKey in ['websiteName', 'logoText', 'tagline', 'footerText', 'aboutSection'];
+      allow list: if existing().settingKey in ['websiteName', 'logoText', 'tagline', 'footerText', 'aboutSection'];
+
+      allow create: if isValidId(settingKey)
+        && isValidWebsiteSetting(incoming(), settingKey)
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isValidId(settingKey)
+        && isValidWebsiteSetting(incoming(), settingKey)
+        && incoming().settingKey == existing().settingKey
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if false;
+    }
+
+    // Collection: activityLogs (append-only admin audit trail)
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().createdAt == request.time
+        && isAdmin();
+
+      allow update, delete: if false;
+    }
+  }
+}
