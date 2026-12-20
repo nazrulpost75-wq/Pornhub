@@ -48,6 +48,7 @@
 /* Terminal Grid Canvas + Subtle Scanlines */
 .fv-canvas {
   position: relative;
+  isolation: isolate;
   background-color: #070B18;
   background-image:
     radial-gradient(56rem 30rem at 12% -6%, rgba(0, 229, 255, 0.09), transparent 62%),
@@ -62,7 +63,7 @@
   pointer-events: none;
   position: fixed;
   inset: 0;
-  z-index: 1;
+  z-index: -1;
   background: repeating-linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.015) 0px,
@@ -73,24 +74,17 @@
   opacity: 0.45;
 }
 
-.fv-canvas > * {
-  position: relative;
-  z-index: 2;
-}
-
 /* Terminal Glass Surfaces */
 .fv-glass {
-  background: rgba(11, 18, 32, 0.78);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: rgba(11, 18, 32, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(0, 229, 255, 0.16);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
 .fv-glass-elevated {
-  background: rgba(8, 13, 25, 0.94);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  background: rgba(8, 13, 25, 0.98);
   border: 1px solid rgba(0, 229, 255, 0.3);
   box-shadow:
     0 24px 64px -16px rgba(0, 0, 0, 0.85),

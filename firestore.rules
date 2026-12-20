@@ -117,7 +117,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp
         && isOptionalStringList(data, 'alternativeNames', 12)
         && isOptionalString(data, 'nickname', 120)
-        && isOptionalString(data, 'profilePhoto', 1000)
+        && isOptionalString(data, 'profilePhoto', 220000)
         && isOptionalMapList(data, 'gallery', 16)
         && isOptionalString(data, 'birthDate', 80)
         && isOptionalString(data, 'deathDate', 80)

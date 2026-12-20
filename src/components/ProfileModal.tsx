@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ExternalLink, Link2, User, X } from 'lucide-react';
 import type { GalleryItem, PersonProfile } from '../types/profile';
 import { sanitizeExternalLinkUrl, sanitizeUrl } from '../utils/validation';
+
+function safeHostname(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
 
 interface ProfileModalProps {
   person: PersonProfile | null;
@@ -65,7 +74,7 @@ export function ProfileModal({ person, onClose }: ProfileModalProps) {
     .map((l) => {
       const safeUrl = sanitizeExternalLinkUrl(l.url);
       return {
-        label: l.label?.trim() || (safeUrl ? new URL(safeUrl).hostname.replace(/^www\./, '') : ''),
+        label: l.label?.trim() || (safeUrl ? safeHostname(safeUrl) : ''),
         url: safeUrl,
       };
     })
@@ -80,9 +89,9 @@ export function ProfileModal({ person, onClose }: ProfileModalProps) {
     { label: 'Died', value: person.deathDate ?? '' },
   ].filter((item) => item.value.trim().length > 0);
 
-  return (
+  const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-6 bg-[#03060E]/86 backdrop-blur-md fv-animate-fade"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-6 bg-[#03060E]/90 fv-animate-fade"
       role="dialog"
       aria-modal="true"
       aria-labelledby="profile-modal-title"
@@ -438,7 +447,7 @@ export function ProfileModal({ person, onClose }: ProfileModalProps) {
       {/* Gallery Lightbox Overlay */}
       {lightboxImage && (
         <div
-          className="fixed inset-0 z-[60] bg-[#03060E]/94 backdrop-blur-md flex items-center justify-center p-4 fv-animate-fade"
+          className="fixed inset-0 z-[110] bg-[#03060E]/95 flex items-center justify-center p-4 fv-animate-fade"
           onClick={() => setLightboxImage(null)}
         >
           <div
@@ -478,4 +487,9 @@ export function ProfileModal({ person, onClose }: ProfileModalProps) {
       )}
     </div>
   );
+
+  if (typeof document === 'undefined') {
+    return modalContent;
+  }
+  return createPortal(modalContent, document.body);
 }

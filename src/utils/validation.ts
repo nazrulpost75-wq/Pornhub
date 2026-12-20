@@ -1,8 +1,12 @@
 import { BLUEPRINT_LIMITS, ID_PATTERN, type PersonFormInput } from '../types/profile';
 
+const SAFE_RASTER_DATA_URL_PATTERN =
+  /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/i;
+
 /**
- * Allows only safe http/https URLs or root-relative local asset paths (/src/assets/...).
- * Rejects javascript:, data:, vbscript:, and unknown protocols.
+ * Allows only safe http/https URLs, root-relative local asset paths (/src/assets/...),
+ * or compressed base64 raster image data URLs (webp, jpeg, png — never svg/html).
+ * Rejects javascript:, vbscript:, arbitrary data:, and unknown protocols.
  */
 export function sanitizeUrl(raw: string | undefined | null): string {
   if (!raw) return '';
@@ -10,6 +14,12 @@ export function sanitizeUrl(raw: string | undefined | null): string {
   if (!trimmed) return '';
   if (trimmed.startsWith('/src/assets/') || trimmed.startsWith('/assets/')) {
     return trimmed;
+  }
+  if (trimmed.startsWith('data:image/')) {
+    if (trimmed.length <= 220000 && SAFE_RASTER_DATA_URL_PATTERN.test(trimmed)) {
+      return trimmed;
+    }
+    return '';
   }
   try {
     const parsed = new URL(trimmed);
@@ -94,12 +104,16 @@ export function sanitizePersonPayload(input: PersonFormInput, id: string) {
     .slice(0, BLUEPRINT_LIMITS.awardsMaxItems);
 
   const gallery = (input.gallery ?? [])
-    .map((item) => ({
-      url: sanitizeUrl(item.url).slice(0, 1000),
-      caption: clampString(item.caption, 280),
-      attribution: clampString(item.attribution, 200),
-      license: clampString(item.license, 140),
-    }))
+    .map((item) => {
+      const cleanedUrl = sanitizeUrl(item.url);
+      const maxUrlLen = cleanedUrl.startsWith('data:image/') ? 160000 : 1000;
+      return {
+        url: cleanedUrl.length <= maxUrlLen ? cleanedUrl : '',
+        caption: clampString(item.caption, 280),
+        attribution: clampString(item.attribution, 200),
+        license: clampString(item.license, 140),
+      };
+    })
     .filter((item) => item.url.length > 0)
     .slice(0, BLUEPRINT_LIMITS.galleryMaxItems);
 

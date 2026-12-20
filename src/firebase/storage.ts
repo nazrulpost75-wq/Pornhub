@@ -4,8 +4,16 @@ import { ensureValidId } from '../utils/validation';
 
 export const ALLOWED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'] as const;
 const ALLOWED_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'] as const;
-const MAX_ORIGINAL_BYTES = 12 * 1024 * 1024; // 12 MB raw before compression
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB storage rule limit
+const MAX_ORIGINAL_BYTES = 15 * 1024 * 1024; // 15 MB raw before client compression
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB Firebase Storage rule limit
+const MAX_EMBEDDED_PORTRAIT_CHARS = 180000; // Safe inside Firestore 1 MiB doc limit
+const MAX_EMBEDDED_GALLERY_CHARS = 110000; // Keeps multiple gallery photos well under 1 MiB
+
+export interface UploadPersonImageResult {
+  url: string;
+  mode: 'storage' | 'embedded';
+  sizeBytes: number;
+}
 
 export interface StorageDiagnosticInfo {
   code: string;
@@ -48,7 +56,7 @@ export function validateImageFile(file: File): string {
     throw new Error('Selected image file is empty.');
   }
   if (file.size > MAX_ORIGINAL_BYTES) {
-    throw new Error('Image file must be under 12 MB before compression.');
+    throw new Error('Image file must be under 15 MB before compression.');
   }
   return contentType;
 }
@@ -121,6 +129,112 @@ export async function compressImageFile(
   });
 }
 
+function approximateDataUrlBytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  return Math.floor((b64.length * 3) / 4);
+}
+
+/**
+ * Resizes and compresses a JPG/JPEG/PNG/WEBP image into a compact raster data URL
+ * (WebP with JPEG fallback) guaranteed to stay within Firestore document budgets.
+ */
+export async function encodeCompressedImageAsDataUrl(
+  file: File,
+  folder: 'portrait' | 'gallery'
+): Promise<{ dataUrl: string; sizeBytes: number }> {
+  const maxChars =
+    folder === 'portrait' ? MAX_EMBEDDED_PORTRAIT_CHARS : MAX_EMBEDDED_GALLERY_CHARS;
+  const attempts: Array<{ maxDim: number; quality: number }> =
+    folder === 'portrait'
+      ? [
+          { maxDim: 760, quality: 0.8 },
+          { maxDim: 680, quality: 0.72 },
+          { maxDim: 560, quality: 0.65 },
+          { maxDim: 480, quality: 0.58 },
+          { maxDim: 400, quality: 0.5 },
+        ]
+      : [
+          { maxDim: 680, quality: 0.74 },
+          { maxDim: 560, quality: 0.65 },
+          { maxDim: 480, quality: 0.56 },
+          { maxDim: 400, quality: 0.48 },
+        ];
+
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      try {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Browser canvas is unavailable for image compression.'));
+          return;
+        }
+
+        let best = '';
+        for (const step of attempts) {
+          let { width, height } = img;
+          if (width > step.maxDim || height > step.maxDim) {
+            if (width >= height) {
+              height = Math.max(1, Math.round((height * step.maxDim) / width));
+              width = step.maxDim;
+            } else {
+              width = Math.max(1, Math.round((width * step.maxDim) / height));
+              height = step.maxDim;
+            }
+          }
+          canvas.width = width;
+          canvas.height = height;
+          ctx.clearRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+
+          let encoded = canvas.toDataURL('image/webp', step.quality);
+          if (!encoded.startsWith('data:image/webp;base64,')) {
+            encoded = canvas.toDataURL('image/jpeg', step.quality);
+          }
+
+          best = encoded;
+          if (encoded.length <= maxChars) {
+            resolve({
+              dataUrl: encoded,
+              sizeBytes: approximateDataUrlBytes(encoded),
+            });
+            return;
+          }
+        }
+
+        if (best && best.length <= 220000 && folder === 'portrait') {
+          resolve({ dataUrl: best, sizeBytes: approximateDataUrlBytes(best) });
+          return;
+        }
+
+        reject(
+          new Error(
+            'Image could not be compressed small enough for direct embed. Try a smaller photo or paste an image URL.'
+          )
+        );
+      } catch (err) {
+        reject(
+          err instanceof Error
+            ? err
+            : new Error('Failed to process image for direct upload.')
+        );
+      }
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Could not read the selected image file. Please try another JPG, PNG, or WEBP file.'));
+    };
+
+    img.src = objectUrl;
+  });
+}
+
 function extractHttpStatus(serverResponse?: string): number | null {
   if (!serverResponse) return null;
   try {
@@ -135,66 +249,87 @@ function extractHttpStatus(serverResponse?: string): number | null {
   return null;
 }
 
-function buildStorageErrorMessage(diag: StorageDiagnosticInfo): string {
-  const responseText = (diag.serverResponse || '').toLowerCase();
-  const bucket = diag.bucket || '(not configured)';
-  const consoleUrl = firebaseConfig.projectId
-    ? `https://console.firebase.google.com/project/${firebaseConfig.projectId}/storage`
-    : 'https://console.firebase.google.com/';
+export interface StorageBucketHealth {
+  ok: boolean;
+  status: number | null;
+  bucket: string;
+  message: string;
+}
 
-  if (
-    diag.code === 'storage/bucket-not-found' ||
-    diag.httpStatus === 404 ||
-    responseText.includes('not found') ||
-    responseText.includes('does not exist')
-  ) {
-    return (
-      `Firebase Storage bucket "${bucket}" was not found on the server (HTTP 404). ` +
-      `Open Firebase Console (${consoleUrl}), click "Get started" to enable Storage, ` +
-      `and deploy storage.rules. In the meantime, paste a direct image URL below.`
-    );
+let cachedBucketHealth: StorageBucketHealth | null = null;
+let bucketCheckPromise: Promise<StorageBucketHealth> | null = null;
+
+/**
+ * Lightweight cached probe checking whether the configured Firebase Storage bucket exists and responds.
+ * Does not upload or modify any files.
+ */
+export async function checkStorageBucketHealth(): Promise<StorageBucketHealth> {
+  if (cachedBucketHealth) return cachedBucketHealth;
+  if (bucketCheckPromise) return bucketCheckPromise;
+
+  const bucket = firebaseConfig.storageBucket;
+  if (!bucket) {
+    cachedBucketHealth = {
+      ok: false,
+      status: null,
+      bucket: '',
+      message: 'Direct upload uses compressed WebP saved right in your database.',
+    };
+    return cachedBucketHealth;
   }
 
-  if (diag.code === 'storage/unauthorized' || diag.httpStatus === 403) {
-    return (
-      `Upload denied by Firebase Storage Security Rules (HTTP 403). ` +
-      `Verify you are signed in with a verified admin account (${auth.currentUser?.email || 'unknown'}) ` +
-      `and that storage.rules are deployed to bucket "${bucket}".`
-    );
-  }
+  bucketCheckPromise = (async () => {
+    try {
+      const res = await fetch(
+        `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?maxResults=1`,
+        { method: 'GET' }
+      );
+      if (res.status === 404) {
+        cachedBucketHealth = {
+          ok: false,
+          status: 404,
+          bucket,
+          message:
+            'Firebase Storage bucket is not enabled yet — direct photo uploads will automatically compress & save as WebP right in your database so uploading works immediately.',
+        };
+        return cachedBucketHealth;
+      }
+      cachedBucketHealth = {
+        ok: true,
+        status: res.status,
+        bucket,
+        message: `Firebase Storage bucket "${bucket}" is ready (HTTP ${res.status}).`,
+      };
+      return cachedBucketHealth;
+    } catch (err) {
+      console.warn('[FAMOUSVERSE Storage Bucket Check]', err);
+      cachedBucketHealth = {
+        ok: false,
+        status: null,
+        bucket,
+        message:
+          'Cloud Storage is unreachable — direct photo uploads will automatically compress & save directly in your database.',
+      };
+      return cachedBucketHealth;
+    } finally {
+      bucketCheckPromise = null;
+    }
+  })();
 
-  if (diag.code === 'storage/unauthenticated' || diag.httpStatus === 401) {
-    return 'You must be signed in as an authorized administrator to upload images. Please sign in again.';
-  }
-
-  if (diag.code === 'storage/quota-exceeded') {
-    return 'Firebase Storage quota has been exceeded. Use a direct image URL or upgrade your Firebase Storage plan.';
-  }
-
-  if (diag.code === 'storage/canceled') {
-    return 'Image upload was canceled.';
-  }
-
-  if (diag.code === 'storage/retry-limit-exceeded') {
-    return (
-      `Upload timed out communicating with "${bucket}". ` +
-      `Check your internet connection, CORS settings on the bucket, and confirm Storage is enabled in Firebase Console.`
-    );
-  }
-
-  const serverDetail = diag.serverResponse ? ` | Server response: ${diag.serverResponse}` : '';
-  return `Firebase Storage upload failed (${diag.code || 'storage/unknown'})${serverDetail}. You can paste a direct image URL instead.`;
+  return bucketCheckPromise;
 }
 
 /**
- * Uploads a validated & compressed JPG/JPEG/PNG/WEBP image to Firebase Storage
- * with detailed error payload logging for diagnostics.
+ * Uploads a validated JPG/JPEG/PNG/WEBP image.
+ * - Uses Firebase Storage when the bucket is provisioned and reachable.
+ * - Automatically falls back to compact compressed WebP embedded data URL when
+ *   Storage is not enabled (HTTP 404) so direct device uploads always work immediately.
  */
 export async function uploadPersonImage(
   personId: string,
   file: File,
   folder: 'portrait' | 'gallery'
-): Promise<string> {
+): Promise<UploadPersonImageResult> {
   const currentUser = auth.currentUser;
   if (!currentUser) {
     throw new Error('Please sign in to the admin panel before uploading images.');
@@ -203,11 +338,19 @@ export async function uploadPersonImage(
     throw new Error('Your email address must be verified before uploading images.');
   }
 
-  if (!firebaseConfig.storageBucket) {
-    throw new Error('Firebase storageBucket is missing in configuration. Paste a direct image URL instead.');
+  const resolvedType = validateImageFile(file);
+  const health = await checkStorageBucketHealth();
+
+  // If Storage bucket is not enabled (e.g. HTTP 404 on Spark plan), save compact WebP directly
+  if (!health.ok) {
+    const encoded = await encodeCompressedImageAsDataUrl(file, folder);
+    return {
+      url: encoded.dataUrl,
+      mode: 'embedded',
+      sizeBytes: encoded.sizeBytes,
+    };
   }
 
-  const resolvedType = validateImageFile(file);
   const { blob, contentType, ext } = await compressImageFile(
     file,
     resolvedType,
@@ -219,7 +362,6 @@ export async function uploadPersonImage(
     throw new Error('Image exceeds the 5 MB upload limit after compression.');
   }
 
-  // Ensure a fresh auth token is available for the Storage upload request
   try {
     await currentUser.getIdToken();
   } catch (tokenErr) {
@@ -237,7 +379,12 @@ export async function uploadPersonImage(
       contentType,
       cacheControl: 'public, max-age=31536000',
     });
-    return await getDownloadURL(snapshot.ref);
+    const downloadUrl = await getDownloadURL(snapshot.ref);
+    return {
+      url: downloadUrl,
+      mode: 'storage',
+      sizeBytes: blob.size,
+    };
   } catch (rawError) {
     const err = rawError as StorageError & {
       customData?: { serverResponse?: string } & Record<string, unknown>;
@@ -246,11 +393,12 @@ export async function uploadPersonImage(
       typeof err?.customData?.serverResponse === 'string'
         ? err.customData.serverResponse
         : undefined;
+    const httpStatus = extractHttpStatus(serverResponse);
     const diagnostic: StorageDiagnosticInfo = {
       code: err?.code || 'storage/unknown',
       message: err?.message || String(rawError),
       serverResponse,
-      httpStatus: extractHttpStatus(serverResponse),
+      httpStatus,
       bucket: firebaseConfig.storageBucket,
       path: objectPath,
       contentType,
@@ -261,62 +409,14 @@ export async function uploadPersonImage(
       customData: err?.customData,
     };
 
-    console.error('[FAMOUSVERSE Storage Upload Error]', JSON.stringify(diagnostic, null, 2));
-    const friendly = new Error(buildStorageErrorMessage(diagnostic));
-    (friendly as Error & { diagnostic?: StorageDiagnosticInfo }).diagnostic = diagnostic;
-    throw friendly;
-  }
-}
+    console.warn('[FAMOUSVERSE Storage Upload Fallback]', JSON.stringify(diagnostic, null, 2));
 
-export interface StorageBucketHealth {
-  ok: boolean;
-  status: number | null;
-  bucket: string;
-  message: string;
-}
-
-/**
- * Lightweight probe checking whether the configured Firebase Storage bucket exists and responds.
- * Does not upload or modify any files.
- */
-export async function checkStorageBucketHealth(): Promise<StorageBucketHealth> {
-  const bucket = firebaseConfig.storageBucket;
-  if (!bucket) {
+    // Fall back smoothly to embedded compressed WebP on bucket-not-found / unknown / CORS failure
+    const encoded = await encodeCompressedImageAsDataUrl(file, folder);
     return {
-      ok: false,
-      status: null,
-      bucket: '',
-      message: 'storageBucket is not configured.',
-    };
-  }
-
-  try {
-    const res = await fetch(
-      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?maxResults=1`,
-      { method: 'GET' }
-    );
-    if (res.status === 404) {
-      return {
-        ok: false,
-        status: 404,
-        bucket,
-        message: `Bucket "${bucket}" returned 404 Not Found. Firebase Storage needs to be enabled in the Firebase Console (or use direct image URLs below).`,
-      };
-    }
-    // 200 (public list) or 401/403 (bucket exists and is protected by security rules) both confirm the bucket is live!
-    return {
-      ok: true,
-      status: res.status,
-      bucket,
-      message: `Bucket "${bucket}" is reachable (HTTP ${res.status}).`,
-    };
-  } catch (err) {
-    console.warn('[FAMOUSVERSE Storage Bucket Check]', err);
-    return {
-      ok: false,
-      status: null,
-      bucket,
-      message: `Could not reach bucket "${bucket}". Check network or CORS configuration.`,
+      url: encoded.dataUrl,
+      mode: 'embedded',
+      sizeBytes: encoded.sizeBytes,
     };
   }
 }

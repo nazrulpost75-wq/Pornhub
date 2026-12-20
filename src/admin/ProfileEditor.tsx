@@ -5,6 +5,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  Globe,
   Loader2,
   Plus,
   Save,
@@ -135,7 +136,9 @@ export function ProfileEditor({
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadingGallery, setUploadingGallery] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoNotice, setPhotoNotice] = useState<string | null>(null);
   const [galleryError, setGalleryError] = useState<string | null>(null);
+  const [galleryNotice, setGalleryNotice] = useState<string | null>(null);
   const [previewBroken, setPreviewBroken] = useState(false);
   const [bucketHealth, setBucketHealth] = useState<StorageBucketHealth | null>(null);
   const [newGalleryUrl, setNewGalleryUrl] = useState('');
@@ -216,17 +219,24 @@ export function ProfileEditor({
     if (!file) return;
     setUploadingPhoto(true);
     setPhotoError(null);
+    setPhotoNotice(null);
     setFormError(null);
     try {
       const targetId = initialProfile?.id || slugifyPersonId(form.fullName || 'draft');
-      const url = await uploadPersonImage(targetId, file, 'portrait');
-      updateField('profilePhoto', url);
+      const result = await uploadPersonImage(targetId, file, 'portrait');
+      updateField('profilePhoto', result.url);
       setPreviewBroken(false);
+      const kb = Math.max(1, Math.round(result.sizeBytes / 1024));
+      setPhotoNotice(
+        result.mode === 'storage'
+          ? `Uploaded to Firebase Storage (${kb} KB).`
+          : `Photo ready (${kb} KB optimized WebP) — click Save Profile to store it.`
+      );
     } catch (err) {
       const message =
         err instanceof Error
           ? err.message
-          : 'Upload failed. Ensure Firebase Storage is enabled in your console or paste an image URL.';
+          : 'Upload failed. Please try another JPG, PNG, or WEBP image or paste an image URL.';
       setPhotoError(message);
     } finally {
       setUploadingPhoto(false);
@@ -239,14 +249,35 @@ export function ProfileEditor({
     if (!file) return;
     setUploadingGallery(true);
     setGalleryError(null);
+    setGalleryNotice(null);
     setFormError(null);
     try {
       const targetId = initialProfile?.id || slugifyPersonId(form.fullName || 'draft');
-      const url = await uploadPersonImage(targetId, file, 'gallery');
+      const result = await uploadPersonImage(targetId, file, 'gallery');
+
+      if (result.mode === 'embedded') {
+        const existingEmbeddedBytes = (form.gallery ?? []).reduce(
+          (sum, item) => sum + (item.url.startsWith('data:image/') ? item.url.length : 0),
+          form.profilePhoto?.startsWith('data:image/') ? form.profilePhoto.length : 0
+        );
+        if (existingEmbeddedBytes + result.url.length > 680000) {
+          setGalleryError(
+            'Profile image storage budget is full for direct embeds. Remove an embedded gallery image, paste an external image URL, or enable Firebase Storage.'
+          );
+          return;
+        }
+      }
+
       updateField('gallery', [
         ...(form.gallery ?? []),
-        { url, caption: '', attribution: '', license: '' },
+        { url: result.url, caption: '', attribution: '', license: '' },
       ]);
+      const kb = Math.max(1, Math.round(result.sizeBytes / 1024));
+      setGalleryNotice(
+        result.mode === 'storage'
+          ? `Added gallery photo via Firebase Storage (${kb} KB).`
+          : `Added gallery photo (${kb} KB optimized WebP) — click Save Profile to save.`
+      );
     } catch (err) {
       const message =
         err instanceof Error
@@ -272,19 +303,28 @@ export function ProfileEditor({
     setNewGalleryUrl('');
   };
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  const submitWithPublished = async (forcePublished?: boolean) => {
     setFormError(null);
-    const payload = buildCurrentPayload();
+    const base = buildCurrentPayload();
+    const payload =
+      typeof forcePublished === 'boolean' ? { ...base, isPublished: forcePublished } : base;
     if (!payload.fullName.trim()) {
       setFormError('Full Name is required.');
       return;
+    }
+    if (typeof forcePublished === 'boolean') {
+      updateField('isPublished', forcePublished);
     }
     try {
       await onSave(payload, initialProfile?.id);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to save profile.');
     }
+  };
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    await submitWithPublished();
   };
 
   const handlePreviewClick = () => {
@@ -348,22 +388,32 @@ export function ProfileEditor({
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={handlePreviewClick}
-            className="fv-glass inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium text-[#E2E8F0] hover:border-[#00E5FF]/50 cursor-pointer"
+            className="fv-glass inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-medium text-[#E2E8F0] hover:border-[#00E5FF]/50 cursor-pointer"
           >
             <Eye className="w-4 h-4" />
             Preview
           </button>
           <button
-            type="submit"
+            type="button"
             disabled={saving}
-            className="fv-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold cursor-pointer disabled:opacity-60"
+            onClick={() => void submitWithPublished(false)}
+            className="fv-glass inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-medium text-[#CBD5E1] border border-[#94A3B8]/25 hover:border-[#00E5FF]/45 hover:text-[#F8FAFC] cursor-pointer disabled:opacity-60"
           >
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            {saving ? 'Saving…' : 'Save Profile'}
+            <Save className="w-4 h-4" />
+            {form.isPublished ? 'Save as Draft' : 'Save Draft'}
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void submitWithPublished(true)}
+            className="fv-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-60"
+          >
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
+            {saving ? 'Saving…' : form.isPublished ? 'Save & Keep Public' : 'Save & Publish'}
           </button>
         </div>
       </div>
@@ -612,19 +662,39 @@ export function ProfileEditor({
             )}
           </div>
           <div className="flex-1 w-full space-y-3">
-            <label className="block space-y-1.5">
-              <span className="text-xs text-[#94A3B8]">Photo URL or uploaded Storage link</span>
-              <input
-                type="text"
-                value={form.profilePhoto ?? ''}
-                onChange={(e) => {
-                  setPhotoError(null);
-                  updateField('profilePhoto', e.target.value);
-                }}
-                placeholder="https://... or /src/assets/images/..."
-                className="fv-input w-full rounded-xl px-3.5 py-2.5 text-sm"
-              />
-            </label>
+            <div className="space-y-1.5">
+              <span className="text-xs text-[#94A3B8]">Photo URL or uploaded image</span>
+              {form.profilePhoto?.startsWith('data:image/') ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#00E5FF]/35 bg-[#070B18]/70 px-3.5 py-2.5 text-xs font-mono text-[#7DD3FC]">
+                  <span>
+                    Direct uploaded photo (~{Math.max(1, Math.round((form.profilePhoto.length * 3) / 4 / 1024))} KB WebP)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateField('profilePhoto', '');
+                      setPhotoNotice(null);
+                      setPreviewBroken(false);
+                    }}
+                    className="text-rose-300 hover:text-rose-200 underline underline-offset-2 cursor-pointer"
+                  >
+                    Remove / Use URL
+                  </button>
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  value={form.profilePhoto ?? ''}
+                  onChange={(e) => {
+                    setPhotoError(null);
+                    setPhotoNotice(null);
+                    updateField('profilePhoto', e.target.value);
+                  }}
+                  placeholder="https://... or /src/assets/images/..."
+                  className="fv-input w-full rounded-xl px-3.5 py-2.5 text-sm"
+                />
+              )}
+            </div>
             {form.profilePhoto && form.profilePhoto.trim().length > 0 && !sanitizeUrl(form.profilePhoto) && (
               <p className="text-xs text-amber-300" role="alert">
                 Use a valid http://, https://, or /src/assets/... image URL.
@@ -636,13 +706,13 @@ export function ProfileEditor({
               </p>
             )}
             <div className="flex flex-wrap items-center gap-3">
-              <label className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium border border-[#94A3B8]/25 bg-[#070B18]/60 hover:border-[#00E5FF]/50 text-[#E2E8F0] cursor-pointer transition-colors">
+              <label className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium border border-[#00E5FF]/40 bg-[#00E5FF]/10 hover:bg-[#00E5FF]/20 hover:border-[#00E5FF] text-[#E2E8F0] cursor-pointer transition-colors">
                 {uploadingPhoto ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00E5FF]" />
                 ) : (
                   <Upload className="w-3.5 h-3.5 text-[#7DD3FC]" />
                 )}
-                {uploadingPhoto ? 'Compressing & Uploading…' : 'Upload Portrait to Storage'}
+                {uploadingPhoto ? 'Optimizing & Uploading…' : 'Upload Photo from Device'}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
@@ -653,8 +723,13 @@ export function ProfileEditor({
               </label>
             </div>
             <p className="text-[11px] text-[#94A3B8]">
-              Supports JPG, JPEG, PNG, and WEBP (auto-compressed, max 5 MB). You can also paste any direct image URL above.
+              Supports JPG, JPEG, PNG, and WEBP (automatically compressed). Direct URLs also work above.
             </p>
+            {photoNotice && (
+              <div className="rounded-lg border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3.5 py-2 text-xs text-[#7DD3FC]">
+                {photoNotice}
+              </div>
+            )}
             {photoError && (
               <div
                 role="alert"
@@ -663,9 +738,9 @@ export function ProfileEditor({
                 {photoError}
               </div>
             )}
-            {bucketHealth && !bucketHealth.ok && !photoError && (
-              <div className="flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-950/25 px-3.5 py-2.5 text-xs text-amber-200/90 leading-relaxed">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+            {bucketHealth && !bucketHealth.ok && !photoError && !photoNotice && (
+              <div className="flex items-start gap-2 rounded-lg border border-[#00E5FF]/20 bg-[#070B18]/50 px-3.5 py-2.5 text-[11px] text-[#94A3B8] leading-relaxed">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#7DD3FC]" />
                 <div className="space-y-1">
                   <p>{bucketHealth.message}</p>
                   {firebaseConfig.projectId && (
@@ -675,7 +750,7 @@ export function ProfileEditor({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-[#7DD3FC] hover:text-[#00E5FF] underline underline-offset-2"
                     >
-                      Open Firebase Storage Console
+                      Optional: Enable Firebase Storage for larger files
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   )}
@@ -936,6 +1011,12 @@ export function ProfileEditor({
           Uploads support JPG, JPEG, PNG, and WEBP (max 5 MB). Pasting a direct image URL works without Firebase Storage.
         </p>
 
+        {galleryNotice && (
+          <div className="rounded-lg border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3.5 py-2 text-xs text-[#7DD3FC]">
+            {galleryNotice}
+          </div>
+        )}
+
         {galleryError && (
           <div
             role="alert"
@@ -947,13 +1028,26 @@ export function ProfileEditor({
 
         {(form.gallery ?? []).map((item, idx) => (
           <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start pt-3 border-t border-[#94A3B8]/10">
-            <input
-              type="text"
-              value={item.url}
-              onChange={(e) => updateGalleryItem(idx, { url: e.target.value })}
-              placeholder="Image URL"
-              className="fv-input sm:col-span-4 rounded-xl px-3 py-2 text-xs"
-            />
+            {item.url.startsWith('data:image/') ? (
+              <div className="sm:col-span-4 flex items-center gap-2 rounded-xl border border-[#00E5FF]/30 bg-[#070B18]/70 px-2.5 py-1.5 text-[11px] font-mono text-[#7DD3FC]">
+                <img
+                  src={sanitizeUrl(item.url)}
+                  alt={item.caption || 'Gallery preview'}
+                  className="w-7 h-7 rounded object-cover shrink-0"
+                />
+                <span className="truncate">
+                  Embedded (~{Math.max(1, Math.round((item.url.length * 3) / 4 / 1024))} KB)
+                </span>
+              </div>
+            ) : (
+              <input
+                type="text"
+                value={item.url}
+                onChange={(e) => updateGalleryItem(idx, { url: e.target.value })}
+                placeholder="Image URL"
+                className="fv-input sm:col-span-4 rounded-xl px-3 py-2 text-xs"
+              />
+            )}
             <input
               type="text"
               value={item.caption ?? ''}
@@ -1069,12 +1163,22 @@ export function ProfileEditor({
           Cancel
         </button>
         <button
-          type="submit"
+          type="button"
           disabled={saving}
+          onClick={() => void submitWithPublished(false)}
+          className="fv-glass inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-medium text-[#CBD5E1] border border-[#94A3B8]/25 hover:border-[#00E5FF]/45 hover:text-[#F8FAFC] cursor-pointer disabled:opacity-60"
+        >
+          <Save className="w-4 h-4" />
+          {form.isPublished ? 'Save as Draft' : 'Save Draft'}
+        </button>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void submitWithPublished(true)}
           className="fv-btn-primary inline-flex items-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-60"
         >
-          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          {saving ? 'Saving…' : 'Save Profile'}
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
+          {saving ? 'Saving…' : form.isPublished ? 'Save & Keep Public' : 'Save & Publish'}
         </button>
       </div>
     </form>

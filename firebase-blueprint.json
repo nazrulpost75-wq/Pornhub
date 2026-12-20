@@ -29,8 +29,8 @@
         },
         "profilePhoto": {
           "type": "string",
-          "description": "URL or bundled asset path for the primary portrait.",
-          "maxLength": 1000
+          "description": "URL, bundled asset path, or compressed raster data URL (webp/jpeg/png) for the primary portrait.",
+          "maxLength": 220000
         },
         "gallery": {
           "type": "array",

@@ -156,7 +156,7 @@ export const BLUEPRINT_LIMITS = {
   idMax: 128,
   fullNameMax: 160,
   nicknameMax: 120,
-  profilePhotoMax: 1000,
+  profilePhotoMax: 220000,
   birthDateMax: 80,
   deathDateMax: 80,
   birthplaceMax: 180,

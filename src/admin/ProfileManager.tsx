@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, Pencil, Plus, Search, Star, Trash2, X } from 'lucide-react';
+import { Eye, Globe, Pencil, Plus, Search, Star, Trash2, X } from 'lucide-react';
 import type { PersonProfile } from '../types/profile';
 import { formatCompactNumber, matchesProfileSearch } from '../utils/validation';
 
@@ -201,11 +201,15 @@ export function ProfileManager({
                           type="button"
                           disabled={isBusy}
                           onClick={() => onTogglePublished(person)}
-                          className={`font-medium cursor-pointer hover:underline ${
-                            person.isPublished ? 'text-[#7DD3FC]' : 'text-[#94A3B8]'
+                          title={person.isPublished ? 'Click to unpublish (move to draft)' : 'Click to publish publicly on homepage'}
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                            person.isPublished
+                              ? 'border-[#00E5FF]/40 bg-[#00E5FF]/12 text-[#7DD3FC] hover:bg-[#00E5FF]/20'
+                              : 'border-emerald-400/40 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/22'
                           }`}
                         >
-                          {person.isPublished ? 'Published' : 'Unpublished'}
+                          <Globe className="w-3 h-3 shrink-0" />
+                          {person.isPublished ? 'Published' : 'Publish Now'}
                         </button>
                       </td>
 
