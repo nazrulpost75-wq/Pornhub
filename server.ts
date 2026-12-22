@@ -580,6 +580,31 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    // HMR WebSocket upgrades are unavailable behind the preview proxy; serve @vite/client
+    // with only the WebSocket connect call suppressed so CSS injection and exports stay intact.
+    app.get('/@vite/client', async (_req: Request, res: Response, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patched = result.code
+          .replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* WebSocket HMR disabled in preview proxy */'
+          )
+          .replace(
+            'else throw new SendBeforeConnectError("send was called before connect");',
+            'else return;'
+          );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(patched);
+      } catch (err) {
+        next(err);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(import.meta.dirname, 'dist');
