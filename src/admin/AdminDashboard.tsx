@@ -157,7 +157,7 @@ export function AdminDashboard({
       <div className="flex items-start gap-3 text-xs text-[#94A3B8] leading-relaxed">
         <FileEdit className="w-4 h-4 text-[#7DD3FC] shrink-0 mt-0.5" />
         <p>
-          Profiles imported from Wikipedia, Wikidata, or Wikimedia Commons are always saved as drafts first so you can review facts, image licensing, and attributions before publishing.
+          Profiles imported via Google Web Search are always saved as drafts first so you can review facts, sources, and image licensing before clicking Save &amp; Publish.
         </p>
       </div>
     </div>

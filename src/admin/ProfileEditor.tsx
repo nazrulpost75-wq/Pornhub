@@ -12,13 +12,18 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { firebaseConfig } from '../firebase/config';
+import { auth, firebaseConfig } from '../firebase/config';
 import {
   checkStorageBucketHealth,
   uploadPersonImage,
   type StorageBucketHealth,
 } from '../firebase/storage';
-import { importFromOpenArchives } from '../services/openArchiveImport';
+import {
+  importFromGoogleWebSearch,
+  mergeUniqueGallery,
+  mergeUniqueLinks,
+  mergeUniqueReferences,
+} from '../services/openArchiveImport';
 import type {
   GalleryItem,
   PersonFormInput,
@@ -172,16 +177,24 @@ export function ProfileEditor({
   });
 
   const handleImport = async () => {
+    const query = importQuery.trim();
+    if (!query) return;
     setImporting(true);
     setImportError(null);
     setImportStatus(null);
     try {
-      const result = await importFromOpenArchives(importQuery);
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        throw new Error('Your admin session is missing. Please sign in again.');
+      }
+      const idToken = await currentUser.getIdToken();
+      const result = await importFromGoogleWebSearch(query, idToken);
       const d = result.draft;
       setForm((prev) => ({
         ...prev,
         fullName: d.fullName || prev.fullName,
-        profilePhoto: d.profilePhoto || prev.profilePhoto,
+        nickname: d.nickname || prev.nickname,
+        profilePhoto: prev.profilePhoto || d.profilePhoto || '',
         birthDate: d.birthDate || prev.birthDate,
         deathDate: d.deathDate || prev.deathDate,
         birthplace: d.birthplace || prev.birthplace,
@@ -190,24 +203,42 @@ export function ProfileEditor({
         profession: d.profession || prev.profession,
         shortBio: d.shortBio || prev.shortBio,
         biography: d.biography || prev.biography,
-        gallery: d.gallery && d.gallery.length > 0 ? [...(prev.gallery ?? []), ...d.gallery].slice(0, 16) : prev.gallery,
+        earlyLife: d.earlyLife || prev.earlyLife,
+        education: d.education || prev.education,
+        career: d.career || prev.career,
+        family: d.family || prev.family,
+        famousQuotes:
+          d.famousQuotes && d.famousQuotes.length > 0 ? d.famousQuotes : prev.famousQuotes,
+        timeline: d.timeline && d.timeline.length > 0 ? d.timeline : prev.timeline,
+        gallery:
+          d.gallery && d.gallery.length > 0
+            ? mergeUniqueGallery(prev.gallery ?? [], d.gallery, 16)
+            : prev.gallery,
         references:
           d.references && d.references.length > 0
-            ? [...(prev.references ?? []), ...d.references].slice(0, 25)
+            ? mergeUniqueReferences(prev.references ?? [], d.references, 25)
             : prev.references,
         links:
           d.links && d.links.length > 0
-            ? [...(prev.links ?? []), ...d.links].slice(0, 20)
+            ? mergeUniqueLinks(prev.links ?? [], d.links, 20)
             : prev.links,
         isPublished: false, // Never auto-publish imported data
       }));
       if (d.alternativeNames && d.alternativeNames.length > 0) {
         setAltNamesText(d.alternativeNames.join('\n'));
       }
+      if (d.achievements && d.achievements.length > 0) {
+        setAchievementsText(d.achievements.join('\n'));
+      }
+      if (d.awards && d.awards.length > 0) {
+        setAwardsText(d.awards.join('\n'));
+      }
       setImportStatus(result.summaryNote);
-      onRecordImportLog(`Imported draft metadata for "${d.fullName || importQuery}".`);
+      onRecordImportLog(
+        `Google Web Search imported draft for "${d.fullName || query}" (${d.references?.length ?? 0} references).`
+      );
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'Import failed.');
+      setImportError(err instanceof Error ? err.message : 'Google Web Search import failed.');
     } finally {
       setImporting(false);
     }
@@ -424,14 +455,14 @@ export function ProfileEditor({
         </div>
       )}
 
-      {/* Optional Open Archive Draft Importer (Wikipedia + Wikidata + Wikimedia Commons) */}
+      {/* Google Web Search Full-Profile Draft Importer */}
       <section className="fv-glass rounded-lg p-5 sm:p-6 space-y-3">
         <div className="space-y-1">
           <h2 className="font-display text-base font-semibold text-[#F8FAFC]">
-            Import Draft from Wikipedia, Wikidata & Commons
+            Import Draft via Google Web Search
           </h2>
           <p className="text-xs text-[#94A3B8] leading-relaxed">
-            Pulls publicly available biographical details, references, and licensed images for your review. Imported drafts remain unpublished until you approve and publish them.
+            Searches across the entire web—official sites, news, interviews, Britannica, IMDb, sports &amp; business profiles, and encyclopedias—not just Wikipedia. Imported drafts stay unpublished until you review and click Save &amp; Publish.
           </p>
         </div>
 
@@ -440,7 +471,15 @@ export function ProfileEditor({
             type="text"
             value={importQuery}
             onChange={(e) => setImportQuery(e.target.value)}
-            placeholder="Exact Wikipedia title (e.g. Katherine Johnson, Alan Turing, Frida Kahlo)"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                if (!importing && importQuery.trim()) {
+                  void handleImport();
+                }
+              }
+            }}
+            placeholder="Search any person name (e.g. Lionel Messi, Ratan Tata, Shakib Al Hasan, Frida Kahlo)"
             className="fv-input flex-1 rounded-xl px-4 py-2.5 text-sm"
           />
           <button
@@ -450,7 +489,7 @@ export function ProfileEditor({
             className="inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-medium border border-[#00E5FF]/40 bg-[#00E5FF]/10 text-[#7DD3FC] hover:bg-[#00E5FF]/20 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             {importing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-            {importing ? 'Fetching…' : 'Fetch Draft'}
+            {importing ? 'Searching Web…' : 'Search & Import'}
           </button>
         </div>
 
