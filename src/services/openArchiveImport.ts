@@ -198,6 +198,11 @@ export async function importFromGoogleWebSearch(
   }
 
   if (!response.ok) {
+    if (!payload.error && (response.status === 404 || response.status === 405)) {
+      throw new Error(
+        `The search API route (/api/import-person) is unavailable on this deployment (HTTP ${response.status}). Redeploy the latest build with GEMINI_API_KEY configured in your hosting environment.`
+      );
+    }
     throw new Error(
       payload.error ||
         `Google Web Search import failed (HTTP ${response.status}). Please try again.`
