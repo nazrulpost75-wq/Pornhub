@@ -53,7 +53,7 @@ async function fetchOptionalPortrait(fullName: string): Promise<string> {
   try {
     const encoded = encodeURIComponent(fullName.trim().replace(/\s+/g, '_'));
     const res = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encoded}`, {
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(2000),
     });
     if (!res.ok) return '';
     const data = (await res.json()) as WikiSummaryImageResponse;
@@ -68,7 +68,7 @@ async function fetchOptionalCommonsImages(queryTitle: string): Promise<GalleryIt
     const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=4&gsrsearch=${encodeURIComponent(
       queryTitle
     )}&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=1000&format=json&origin=*`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
     if (!res.ok) return [];
     const data = (await res.json()) as CommonsImageInfoResponse;
     const pages = data.query?.pages ? Object.values(data.query.pages) : [];
@@ -238,4 +238,65 @@ export async function importFromGoogleWebSearch(
     draft,
     summaryNote: `${payload.summaryNote || `Imported draft for "${searchName}" from Google Web Search.`}${photoSuffix}`,
   };
+}
+
+export function parseMultipleSearchNames(raw: string, maxNames = 10): string[] {
+  const parts = raw
+    .split(/[\n,;]+/)
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter((p) => p.length >= 2);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const name of parts) {
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+    if (out.length >= maxNames) break;
+  }
+  return out;
+}
+
+export interface BatchImportProgress {
+  index: number;
+  query: string;
+  status: 'searching' | 'done' | 'error';
+  result?: ArchiveImportResult;
+  error?: string;
+}
+
+/**
+ * Runs multiple Google Web Search profile imports concurrently with a small worker pool
+ * so batch searches complete quickly without overwhelming API quotas.
+ */
+export async function batchImportFromGoogleWebSearch(
+  names: string[],
+  idToken: string,
+  onProgress: (event: BatchImportProgress) => void,
+  concurrency = 3
+): Promise<void> {
+  if (names.length === 0) return;
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), names.length);
+
+  const worker = async () => {
+    while (nextIndex < names.length) {
+      const idx = nextIndex++;
+      const query = names[idx];
+      onProgress({ index: idx, query, status: 'searching' });
+      try {
+        const result = await importFromGoogleWebSearch(query, idToken);
+        onProgress({ index: idx, query, status: 'done', result });
+      } catch (err) {
+        onProgress({
+          index: idx,
+          query,
+          status: 'error',
+          error: err instanceof Error ? err.message : 'Search failed.',
+        });
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
 }

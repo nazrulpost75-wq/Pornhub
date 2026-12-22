@@ -1,7 +1,25 @@
 import { useState } from 'react';
-import { Eye, Globe, Pencil, Plus, Search, Star, Trash2, X } from 'lucide-react';
-import type { PersonProfile } from '../types/profile';
-import { formatCompactNumber, matchesProfileSearch } from '../utils/validation';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Eye,
+  Globe,
+  Layers,
+  Loader2,
+  Pencil,
+  Plus,
+  Search,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { auth } from '../firebase/config';
+import {
+  batchImportFromGoogleWebSearch,
+  parseMultipleSearchNames,
+} from '../services/openArchiveImport';
+import type { PersonFormInput, PersonProfile } from '../types/profile';
+import { formatCompactNumber, matchesProfileSearch, slugifyPersonId } from '../utils/validation';
 
 interface ProfileManagerProps {
   people: PersonProfile[];
@@ -12,6 +30,14 @@ interface ProfileManagerProps {
   onTogglePublished: (person: PersonProfile) => void;
   onToggleFeatured: (person: PersonProfile) => void;
   onDelete: (person: PersonProfile) => void;
+  onSaveBatchDraft: (draft: PersonFormInput, preferredId: string) => Promise<void>;
+  onBatchComplete: (savedCount: number, summary: string) => Promise<void>;
+}
+
+interface BatchItemRow {
+  query: string;
+  status: 'queued' | 'searching' | 'saved' | 'skipped' | 'error';
+  detail?: string;
 }
 
 type StatusTab = 'all' | 'published' | 'drafts' | 'featured';
@@ -25,10 +51,184 @@ export function ProfileManager({
   onTogglePublished,
   onToggleFeatured,
   onDelete,
+  onSaveBatchDraft,
+  onBatchComplete,
 }: ProfileManagerProps) {
   const [tab, setTab] = useState<StatusTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [pendingDelete, setPendingDelete] = useState<PersonProfile | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchInput, setBatchInput] = useState('');
+  const [skipExisting, setSkipExisting] = useState(true);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchRows, setBatchRows] = useState<BatchItemRow[]>([]);
+  const [batchError, setBatchError] = useState<string | null>(null);
+
+  const parsedBatchNames = parseMultipleSearchNames(batchInput, 10);
+
+  const handleRunBatchImport = async () => {
+    setBatchError(null);
+    const names = parseMultipleSearchNames(batchInput, 10);
+    if (names.length === 0) {
+      setBatchError('Enter at least 1 person name (separate multiple names by new line or comma).');
+      return;
+    }
+
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      setBatchError('Admin session expired. Please sign in again.');
+      return;
+    }
+
+    let idToken: string;
+    try {
+      idToken = await currentUser.getIdToken();
+    } catch {
+      setBatchError('Could not refresh your sign-in token. Please try again.');
+      return;
+    }
+
+    const existingNames = new Set(people.map((p) => p.fullName.trim().toLowerCase()));
+    const existingIds = new Set(people.map((p) => p.id.toLowerCase()));
+
+    const initialRows: BatchItemRow[] = names.map((query) => {
+      const slug = slugifyPersonId(query).toLowerCase();
+      if (skipExisting && (existingNames.has(query.toLowerCase()) || existingIds.has(slug))) {
+        return { query, status: 'skipped', detail: 'Already exists in directory' };
+      }
+      return { query, status: 'queued' };
+    });
+
+    setBatchRows(initialRows);
+
+    const targets = initialRows
+      .map((row, idx) => ({ row, idx }))
+      .filter(({ row }) => row.status === 'queued');
+
+    if (targets.length === 0) {
+      return;
+    }
+
+    setBatchRunning(true);
+    let savedCount = 0;
+    const pendingSaves: Array<Promise<void>> = [];
+
+    try {
+      await batchImportFromGoogleWebSearch(
+        targets.map((t) => t.row.query),
+        idToken,
+        (event) => {
+          const originalIdx = targets[event.index].idx;
+          if (event.status === 'searching') {
+            setBatchRows((prev) =>
+              prev.map((r, i) => (i === originalIdx ? { ...r, status: 'searching' } : r))
+            );
+            return;
+          }
+          if (event.status === 'error') {
+            setBatchRows((prev) =>
+              prev.map((r, i) =>
+                i === originalIdx
+                  ? { ...r, status: 'error', detail: event.error || 'Search failed.' }
+                  : r
+              )
+            );
+            return;
+          }
+          if (event.status === 'done' && event.result) {
+            const d = event.result.draft;
+            const fullName = (d.fullName || event.query).trim();
+            const preferredId = slugifyPersonId(fullName);
+
+            if (
+              skipExisting &&
+              (existingNames.has(fullName.toLowerCase()) || existingIds.has(preferredId.toLowerCase()))
+            ) {
+              setBatchRows((prev) =>
+                prev.map((r, i) =>
+                  i === originalIdx
+                    ? { ...r, status: 'skipped', detail: `"${fullName}" already exists` }
+                    : r
+                )
+              );
+              return;
+            }
+
+            const payload: PersonFormInput = {
+              fullName,
+              alternativeNames: d.alternativeNames ?? [],
+              nickname: d.nickname ?? '',
+              profilePhoto: d.profilePhoto ?? '',
+              gallery: d.gallery ?? [],
+              birthDate: d.birthDate ?? '',
+              deathDate: d.deathDate ?? '',
+              birthplace: d.birthplace ?? '',
+              nationality: d.nationality ?? '',
+              country: d.country ?? '',
+              profession: d.profession ?? '',
+              shortBio: d.shortBio ?? '',
+              biography: d.biography ?? '',
+              earlyLife: d.earlyLife ?? '',
+              education: d.education ?? '',
+              career: d.career ?? '',
+              achievements: d.achievements ?? [],
+              awards: d.awards ?? [],
+              family: d.family ?? '',
+              famousQuotes: d.famousQuotes ?? [],
+              timeline: d.timeline ?? [],
+              references: d.references ?? [],
+              links: d.links ?? [],
+              isFeatured: false,
+              isPublished: false,
+            };
+
+            existingNames.add(fullName.toLowerCase());
+            existingIds.add(preferredId.toLowerCase());
+
+            const savePromise = onSaveBatchDraft(payload, preferredId)
+              .then(() => {
+                savedCount += 1;
+                const refCount = d.references?.length ?? 0;
+                setBatchRows((prev) =>
+                  prev.map((r, i) =>
+                    i === originalIdx
+                      ? {
+                          ...r,
+                          status: 'saved',
+                          detail: `Saved draft: ${fullName} (${refCount} ref${refCount === 1 ? '' : 's'})`,
+                        }
+                      : r
+                  )
+                );
+              })
+              .catch((err) => {
+                setBatchRows((prev) =>
+                  prev.map((r, i) =>
+                    i === originalIdx
+                      ? {
+                          ...r,
+                          status: 'error',
+                          detail: err instanceof Error ? err.message : 'Failed to save draft.',
+                        }
+                      : r
+                  )
+                );
+              });
+            pendingSaves.push(savePromise);
+          }
+        },
+        3
+      );
+
+      await Promise.allSettled(pendingSaves);
+      await onBatchComplete(
+        savedCount,
+        `Batch Google Web Search imported ${savedCount} draft${savedCount === 1 ? '' : 's'} from ${targets.length} quer${targets.length === 1 ? 'y' : 'ies'}.`
+      );
+    } finally {
+      setBatchRunning(false);
+    }
+  };
 
   const filtered = people.filter((person) => {
     if (tab === 'published' && !person.isPublished) return false;
@@ -53,19 +253,163 @@ export function ProfileManager({
             Profile Manager
           </h1>
           <p className="text-sm text-[#94A3B8]">
-            Create, edit, preview, publish, feature, or remove biographical profiles.
+            Create, batch-import, edit, preview, publish, feature, or remove biographical profiles.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onCreateNew}
-          className="fv-btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          Add Profile
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setBatchOpen((prev) => !prev);
+              setBatchError(null);
+            }}
+            className={`fv-glass inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium border transition-colors cursor-pointer ${
+              batchOpen
+                ? 'border-[#00E5FF]/60 bg-[#00E5FF]/15 text-[#7DD3FC]'
+                : 'border-[#00E5FF]/30 text-[#CBD5E1] hover:border-[#00E5FF]/55 hover:text-[#F8FAFC]'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            Batch Search
+          </button>
+
+          <button
+            type="button"
+            onClick={onCreateNew}
+            className="fv-btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Add Profile
+          </button>
+        </div>
       </div>
+
+      {/* Collapsible Multiple-Name Batch Google Web Search Importer */}
+      {batchOpen && (
+        <section className="fv-glass rounded-lg p-5 sm:p-6 space-y-4 border border-[#00E5FF]/30">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="font-display text-base font-semibold text-[#F8FAFC]">
+                Batch Google Web Search Import (Up to 10 names)
+              </h2>
+              <p className="text-xs text-[#94A3B8] leading-relaxed">
+                Paste multiple names separated by new lines or commas. Runs 3 searches in parallel across mainstream web sources and saves each profile as an unpublished draft for your review.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBatchOpen(false)}
+              aria-label="Close batch search"
+              className="w-8 h-8 rounded-lg border border-[#94A3B8]/20 text-[#94A3B8] hover:text-[#F8FAFC] flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <textarea
+            rows={4}
+            value={batchInput}
+            onChange={(e) => setBatchInput(e.target.value)}
+            disabled={batchRunning}
+            placeholder={'Lionel Messi\nRatan Tata\nShakib Al Hasan\nFrida Kahlo'}
+            className="fv-input w-full rounded-xl px-4 py-3 text-sm font-mono"
+          />
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <label className="inline-flex items-center gap-2 text-xs text-[#CBD5E1] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={skipExisting}
+                disabled={batchRunning}
+                onChange={(e) => setSkipExisting(e.target.checked)}
+                className="w-3.5 h-3.5 accent-[#00E5FF]"
+              />
+              Skip names already in directory ({parsedBatchNames.length} queued, max 10)
+            </label>
+
+            <div className="flex items-center gap-2">
+              {batchRows.length > 0 && !batchRunning && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBatchRows([]);
+                    setBatchInput('');
+                    setBatchError(null);
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs text-[#CBD5E1] border border-[#94A3B8]/20 hover:bg-[#14233C]/60 cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={batchRunning || parsedBatchNames.length === 0}
+                onClick={() => void handleRunBatchImport()}
+                className="inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2 text-xs sm:text-sm font-semibold border border-[#00E5FF]/45 bg-[#00E5FF]/15 text-[#7DD3FC] hover:bg-[#00E5FF]/25 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {batchRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                {batchRunning
+                  ? 'Searching in parallel…'
+                  : `Search & Save ${parsedBatchNames.length || ''} Draft${parsedBatchNames.length === 1 ? '' : 's'}`}
+              </button>
+            </div>
+          </div>
+
+          {batchError && (
+            <p className="text-xs text-rose-300" role="alert">
+              {batchError}
+            </p>
+          )}
+
+          {batchRows.length > 0 && (
+            <div className="rounded-lg border border-[#94A3B8]/15 bg-[#070B18]/65 divide-y divide-[#94A3B8]/10 overflow-hidden">
+              {batchRows.map((row, idx) => (
+                <div
+                  key={`${row.query}-${idx}`}
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs font-mono"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {row.status === 'searching' && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00E5FF] shrink-0" />
+                    )}
+                    {row.status === 'saved' && (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    )}
+                    {row.status === 'error' && (
+                      <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    )}
+                    {(row.status === 'queued' || row.status === 'skipped') && (
+                      <span className="w-2 h-2 rounded-full bg-[#94A3B8]/50 shrink-0 ml-0.5 mr-1" />
+                    )}
+                    <span className="text-[#E2E8F0] truncate">{row.query}</span>
+                  </div>
+                  <span
+                    className={`truncate max-w-[55%] text-right ${
+                      row.status === 'saved'
+                        ? 'text-emerald-300'
+                        : row.status === 'error'
+                        ? 'text-rose-300'
+                        : row.status === 'searching'
+                        ? 'text-[#7DD3FC]'
+                        : 'text-[#94A3B8]'
+                    }`}
+                  >
+                    {row.detail ||
+                      (row.status === 'searching'
+                        ? 'Searching web…'
+                        : row.status === 'queued'
+                        ? 'Queued'
+                        : row.status === 'skipped'
+                        ? 'Skipped'
+                        : '')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Segmented status selector + search */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">

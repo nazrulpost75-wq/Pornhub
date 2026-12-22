@@ -462,7 +462,7 @@ export function ProfileEditor({
             Import Draft via Google Web Search
           </h2>
           <p className="text-xs text-[#94A3B8] leading-relaxed">
-            Searches across the entire web—official sites, news, interviews, Britannica, IMDb, sports &amp; business profiles, and encyclopedias—not just Wikipedia. Imported drafts stay unpublished until you review and click Save &amp; Publish.
+            Searches across mainstream web sources—official sites, news, interviews, Britannica, IMDb, sports &amp; business profiles, and encyclopedias—not just Wikipedia. Want multiple names at once? Use <strong className="text-[#CBD5E1]">Batch Search</strong> inside Profiles. Imported drafts stay unpublished until you click Save &amp; Publish.
           </p>
         </div>
 

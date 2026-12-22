@@ -428,6 +428,19 @@ export function Admin({ settings, onSettingsUpdated, onNavigate }: AdminProps) {
             onTogglePublished={(p) => void handleTogglePublished(p)}
             onToggleFeatured={(p) => void handleToggleFeatured(p)}
             onDelete={(p) => void handleDelete(p)}
+            onSaveBatchDraft={async (draft, preferredId) => {
+              if (!user) throw new Error('Admin session missing.');
+              await createPersonProfile({ ...draft, isPublished: false }, user.uid, preferredId);
+            }}
+            onBatchComplete={async (savedCount, summary) => {
+              if (user) {
+                void recordActivityLog(user.uid, 'Batch Web Search Import', summary);
+              }
+              await loadAdminData();
+              if (savedCount > 0) {
+                showNotice(`Saved ${savedCount} new draft${savedCount === 1 ? '' : 's'} — review and click Publish Now when ready.`);
+              }
+            }}
           />
         ) : activeTab === 'editor' ? (
           <ProfileEditor

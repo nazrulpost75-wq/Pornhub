@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
+import crypto from 'node:crypto';
 import fs from 'fs';
 import http from 'node:http';
 import path from 'path';
@@ -10,7 +11,11 @@ const BOOTSTRAPPED_ADMIN_EMAIL = 'riadkhan75555555@gmail.com';
 const MAX_QUERY_LEN = 160;
 const MIN_QUERY_LEN = 2;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
-const RATE_LIMIT_MAX_REQUESTS = 20;
+const RATE_LIMIT_MAX_REQUESTS = 60;
+const SEARCH_CACHE_TTL_MS = 15 * 60 * 1000;
+const SEARCH_CACHE_MAX_ENTRIES = 100;
+const AUTH_CACHE_TTL_MS = 2 * 60 * 1000;
+const AUTH_CACHE_MAX_ENTRIES = 50;
 
 interface FirebaseAppletConfig {
   apiKey?: string;
@@ -54,6 +59,10 @@ const LIMITS = {
 } as const;
 
 const rateLimitBuckets = new Map<string, number[]>();
+const searchCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
+const authCache = new Map<string, { expiresAt: number; admin: VerifiedAdmin }>();
+let cachedGeminiClient: GoogleGenAI | null = null;
+let cachedGeminiKey = '';
 
 function loadFirebaseAppletConfig(): FirebaseAppletConfig {
   const configPath = path.resolve(import.meta.dirname, 'firebase-applet-config.json');
@@ -79,7 +88,11 @@ function getGeminiClient(): GoogleGenAI | null {
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return null;
   }
-  return new GoogleGenAI({
+  if (cachedGeminiClient && cachedGeminiKey === apiKey) {
+    return cachedGeminiClient;
+  }
+  cachedGeminiKey = apiKey;
+  cachedGeminiClient = new GoogleGenAI({
     apiKey,
     httpOptions: {
       headers: {
@@ -87,6 +100,29 @@ function getGeminiClient(): GoogleGenAI | null {
       },
     },
   });
+  return cachedGeminiClient;
+}
+
+function getCachedSearch(key: string): Record<string, unknown> | null {
+  const entry = searchCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    searchCache.delete(key);
+    return null;
+  }
+  return entry.payload;
+}
+
+function setCachedSearch(key: string, payload: Record<string, unknown>): void {
+  if (searchCache.size >= SEARCH_CACHE_MAX_ENTRIES) {
+    const oldestKey = searchCache.keys().next().value;
+    if (oldestKey) searchCache.delete(oldestKey);
+  }
+  searchCache.set(key, { expiresAt: Date.now() + SEARCH_CACHE_TTL_MS, payload });
+}
+
+function hashToken(idToken: string): string {
+  return crypto.createHash('sha256').update(idToken).digest('hex');
 }
 
 function checkRateLimit(uid: string): boolean {
@@ -129,6 +165,23 @@ async function verifyAdminFromRequest(
     return { ok: false, status: 503, error: 'Firebase verification is not configured on the server.' };
   }
 
+  const tokenHash = hashToken(idToken);
+  const cachedAuth = authCache.get(tokenHash);
+  if (cachedAuth && Date.now() < cachedAuth.expiresAt) {
+    return { ok: true, admin: cachedAuth.admin };
+  }
+  if (cachedAuth) {
+    authCache.delete(tokenHash);
+  }
+
+  const storeAuthCache = (admin: VerifiedAdmin) => {
+    if (authCache.size >= AUTH_CACHE_MAX_ENTRIES) {
+      const oldest = authCache.keys().next().value;
+      if (oldest) authCache.delete(oldest);
+    }
+    authCache.set(tokenHash, { expiresAt: Date.now() + AUTH_CACHE_TTL_MS, admin });
+  };
+
   let lookupRes: globalThis.Response;
   try {
     lookupRes = await fetch(
@@ -137,7 +190,7 @@ async function verifyAdminFromRequest(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idToken }),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(8000),
       }
     );
   } catch {
@@ -163,7 +216,9 @@ async function verifyAdminFromRequest(
   }
 
   if (email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
-    return { ok: true, admin: { uid, email } };
+    const admin = { uid, email };
+    storeAuthCache(admin);
+    return { ok: true, admin };
   }
 
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
@@ -177,7 +232,7 @@ async function verifyAdminFromRequest(
     const roleRes = await fetch(roleUrl, {
       method: 'GET',
       headers: { Authorization: `Bearer ${idToken}` },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(8000),
     });
     if (!roleRes.ok) {
       return { ok: false, status: 403, error: 'Forbidden: account does not have admin access.' };
@@ -189,7 +244,9 @@ async function verifyAdminFromRequest(
     if (role !== 'admin' && role !== 'superadmin') {
       return { ok: false, status: 403, error: 'Forbidden: account does not have admin access.' };
     }
-    return { ok: true, admin: { uid, email } };
+    const admin = { uid, email };
+    storeAuthCache(admin);
+    return { ok: true, admin };
   } catch {
     return { ok: false, status: 502, error: 'Could not verify admin role right now.' };
   }
@@ -271,36 +328,10 @@ function normalizeStringArray(value: unknown, maxItems: number, maxItemLen: numb
 
 function buildSearchPrompt(personQuery: string): string {
   return [
-    `Use Google Search to research "${personQuery}" across the ENTIRE web — including official websites, news outlets, interviews, biographies, Britannica, IMDb, sports/science/business profiles, social profiles, government/university records, and Wikipedia (do NOT rely only on Wikipedia).`,
-    `Verify facts across multiple reputable sources. If a person is fictional, non-existent, or ambiguous, pick the most prominent real public figure matching "${personQuery}" and note only publicly documented, verifiable facts.`,
-    `Return ONLY one valid JSON object (no markdown commentary before or after it) matching this exact structure:`,
-    `{`,
-    `  "fullName": "Full official name",`,
-    `  "alternativeNames": ["Alias 1", "Other spelling"],`,
-    `  "nickname": "Well-known nickname or epithet, or empty string",`,
-    `  "birthDate": "e.g. June 24, 1987, or empty string",`,
-    `  "deathDate": "Empty string if living",`,
-    `  "birthplace": "City, Country",`,
-    `  "nationality": "e.g. Argentine",`,
-    `  "country": "Primary country name",`,
-    `  "profession": "Primary profession / role",`,
-    `  "shortBio": "2 concise sentences summarizing who they are and why they are notable (max 420 chars).",`,
-    `  "biography": "Comprehensive multi-paragraph biographical overview covering life, impact, and recent notable work.",`,
-    `  "earlyLife": "Publicly documented childhood and early background.",`,
-    `  "education": "Schools, universities, degrees, or training.",`,
-    `  "career": "Detailed career progression, major roles, teams/organizations, and notable projects.",`,
-    `  "family": "Only widely known publicly documented family facts (keep respectful and factual).",`,
-    `  "achievements": ["Major milestone or achievement 1", "Achievement 2"],`,
-    `  "awards": ["Award or honor with year if known"],`,
-    `  "famousQuotes": [{ "text": "Verified notable quote", "context": "Speech / interview / source" }],`,
-    `  "timeline": [{ "year": "YYYY", "title": "Milestone title", "description": "Brief factual description" }],`,
-    `  "links": [{ "label": "Official Website / X / Instagram / IMDb / Britannica / Wikipedia", "url": "https://..." }],`,
-    `  "references": [{ "title": "Article or page title", "url": "https://...", "source": "Website or publication name", "license": "Public Web Reference" }]`,
-    `}`,
-    `Rules:`,
-    `- Never invent quotes, awards, dates, or URLs. Leave a field as "" or [] if not reliably verified.`,
-    `- Include diverse non-Wikipedia sources in "references" and "links" when available (official site, news, encyclopedias, databases, verified social profiles).`,
-    `- Keep every URL strictly starting with https:// or http://.`,
+    `Search the web via Google Search for "${personQuery}" across mainstream public sources (official sites, news, interviews, Britannica, IMDb, sports/music/science/business profiles, social profiles, Wikipedia — not only Wikipedia).`,
+    `Return ONLY one compact valid JSON object (no prose, no extra text):`,
+    `{"fullName":"","alternativeNames":[],"nickname":"","birthDate":"","deathDate":"","birthplace":"","nationality":"","country":"","profession":"","shortBio":"max 2 concise sentences","biography":"2-3 crisp paragraphs","earlyLife":"concise","education":"concise","career":"concise","family":"public facts only or empty","achievements":["up to 8"],"awards":["up to 8"],"famousQuotes":[{"text":"","context":""}],"timeline":[{"year":"","title":"","description":""}],"links":[{"label":"","url":"https://..."}],"references":[{"title":"","url":"https://...","source":"","license":"Public Web Reference"}]}`,
+    `Rules: Never invent facts, quotes, awards, or URLs; leave unverified fields empty. Prefer diverse non-Wikipedia https:// sources. Keep text crisp and factual.`,
   ].join('\n');
 }
 
@@ -495,6 +526,13 @@ async function startServer() {
       return;
     }
 
+    const cacheKey = query.toLowerCase();
+    const cachedResult = getCachedSearch(cacheKey);
+    if (cachedResult) {
+      res.status(200).json({ ...cachedResult, cached: true });
+      return;
+    }
+
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).json({
@@ -530,7 +568,7 @@ async function startServer() {
         query
       );
 
-      res.status(200).json({
+      const responsePayload = {
         draft,
         sourceCount,
         domainCount,
@@ -538,7 +576,9 @@ async function startServer() {
           sourceCount > 0
             ? `Imported "${draft.fullName}" using Google Web Search across ${domainCount} website${domainCount === 1 ? '' : 's'} (${sourceCount} reference${sourceCount === 1 ? '' : 's'}). Review facts before publishing.`
             : `Imported "${draft.fullName}" using Google Web Search. Please verify details and add sources before publishing.`,
-      });
+      };
+      setCachedSearch(cacheKey, responsePayload);
+      res.status(200).json(responsePayload);
     } catch (err) {
       const status = (err as { status?: number })?.status;
       console.error('Google search import error:', status ?? 'unknown', err instanceof Error ? err.message : 'failed');
