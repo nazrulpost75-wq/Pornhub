@@ -1,4 +1,4 @@
-import { Database, Eye, FileEdit, Loader2, Plus, Star } from 'lucide-react';
+import { Database, Eye, FileEdit, Layers, Loader2, Plus, Star } from 'lucide-react';
 import type { PersonProfile } from '../types/profile';
 import { formatCompactNumber } from '../utils/validation';
 
@@ -6,6 +6,7 @@ interface AdminDashboardProps {
   people: PersonProfile[];
   seeding: boolean;
   onCreateNew: () => void;
+  onOpenBatchSearch: () => void;
   onSeedArchive: () => void;
   onOpenProfiles: () => void;
   onPreview: (person: PersonProfile) => void;
@@ -15,6 +16,7 @@ export function AdminDashboard({
   people,
   seeding,
   onCreateNew,
+  onOpenBatchSearch,
   onSeedArchive,
   onOpenProfiles,
   onPreview,
@@ -60,6 +62,15 @@ export function AdminDashboard({
               <Database className="w-4 h-4 text-[#7DD3FC]" />
             )}
             {seeding ? 'Seeding Archive…' : 'Seed 5 Iconic Profiles'}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenBatchSearch}
+            className="fv-glass inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium border border-[#00E5FF]/40 bg-[#00E5FF]/10 text-[#7DD3FC] hover:bg-[#00E5FF]/20 transition-colors cursor-pointer"
+          >
+            <Layers className="w-4 h-4" />
+            Batch Search
           </button>
 
           <button

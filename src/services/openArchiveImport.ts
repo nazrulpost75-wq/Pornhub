@@ -65,7 +65,14 @@ async function fetchOptionalPortrait(fullName: string): Promise<string> {
 
 async function fetchOptionalCommonsImages(queryTitle: string): Promise<GalleryItem[]> {
   try {
-    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=4&gsrsearch=${encodeURIComponent(
+    const tokens = queryTitle
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+    if (tokens.length === 0) return [];
+
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=6&gsrsearch=${encodeURIComponent(
       queryTitle
     )}&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=1000&format=json&origin=*`;
     const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
@@ -77,6 +84,12 @@ async function fetchOptionalCommonsImages(queryTitle: string): Promise<GalleryIt
       const info = page.imageinfo?.[0];
       const safeUrl = sanitizeUrl(info?.thumburl || info?.url);
       if (!safeUrl || safeUrl.toLowerCase().endsWith('.svg')) continue;
+      const titleClean = (page.title?.replace(/^File:/, '') ?? '').toLowerCase();
+      const descClean = stripHtml(info?.extmetadata?.ImageDescription?.value).toLowerCase();
+      const haystack = `${titleClean} ${descClean}`;
+      const matchCount = tokens.filter((t) => haystack.includes(t)).length;
+      const requiredMatches = tokens.length >= 2 ? 2 : 1;
+      if (matchCount < requiredMatches) continue;
       items.push({
         url: safeUrl,
         caption:

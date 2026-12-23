@@ -58,6 +58,7 @@ export function Admin({ settings, onSettingsUpdated, onNavigate }: AdminProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingProfile, setEditingProfile] = useState<PersonProfile | null>(null);
   const [previewProfile, setPreviewProfile] = useState<PersonProfile | null>(null);
+  const [openBatchOnProfiles, setOpenBatchOnProfiles] = useState(false);
 
   const showNotice = (msg: string) => {
     setNotice(msg);
@@ -346,6 +347,7 @@ export function Admin({ settings, onSettingsUpdated, onNavigate }: AdminProps) {
                 type="button"
                 onClick={() => {
                   setEditingProfile(null);
+                  setOpenBatchOnProfiles(false);
                   setActiveTab(item.id);
                 }}
                 className={`inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
@@ -408,20 +410,31 @@ export function Admin({ settings, onSettingsUpdated, onNavigate }: AdminProps) {
               setEditingProfile(null);
               setActiveTab('editor');
             }}
+            onOpenBatchSearch={() => {
+              setEditingProfile(null);
+              setOpenBatchOnProfiles(true);
+              setActiveTab('profiles');
+            }}
             onSeedArchive={() => void handleSeedArchive()}
-            onOpenProfiles={() => setActiveTab('profiles')}
+            onOpenProfiles={() => {
+              setOpenBatchOnProfiles(false);
+              setActiveTab('profiles');
+            }}
             onPreview={(p) => setPreviewProfile(p)}
           />
         ) : activeTab === 'profiles' ? (
           <ProfileManager
             people={people}
             busyId={busyId}
+            defaultOpenBatch={openBatchOnProfiles}
             onCreateNew={() => {
               setEditingProfile(null);
+              setOpenBatchOnProfiles(false);
               setActiveTab('editor');
             }}
             onEdit={(p) => {
               setEditingProfile(p);
+              setOpenBatchOnProfiles(false);
               setActiveTab('editor');
             }}
             onPreview={(p) => setPreviewProfile(p)}

@@ -190,48 +190,87 @@ export function ProfileEditor({
       const idToken = await currentUser.getIdToken();
       const result = await importFromGoogleWebSearch(query, idToken);
       const d = result.draft;
-      setForm((prev) => ({
-        ...prev,
-        fullName: d.fullName || prev.fullName,
-        nickname: d.nickname || prev.nickname,
-        profilePhoto: prev.profilePhoto || d.profilePhoto || '',
-        birthDate: d.birthDate || prev.birthDate,
-        deathDate: d.deathDate || prev.deathDate,
-        birthplace: d.birthplace || prev.birthplace,
-        nationality: d.nationality || prev.nationality,
-        country: d.country || prev.country,
-        profession: d.profession || prev.profession,
-        shortBio: d.shortBio || prev.shortBio,
-        biography: d.biography || prev.biography,
-        earlyLife: d.earlyLife || prev.earlyLife,
-        education: d.education || prev.education,
-        career: d.career || prev.career,
-        family: d.family || prev.family,
-        famousQuotes:
-          d.famousQuotes && d.famousQuotes.length > 0 ? d.famousQuotes : prev.famousQuotes,
-        timeline: d.timeline && d.timeline.length > 0 ? d.timeline : prev.timeline,
-        gallery:
-          d.gallery && d.gallery.length > 0
-            ? mergeUniqueGallery(prev.gallery ?? [], d.gallery, 16)
-            : prev.gallery,
-        references:
-          d.references && d.references.length > 0
-            ? mergeUniqueReferences(prev.references ?? [], d.references, 25)
-            : prev.references,
-        links:
-          d.links && d.links.length > 0
-            ? mergeUniqueLinks(prev.links ?? [], d.links, 20)
-            : prev.links,
-        isPublished: false, // Never auto-publish imported data
-      }));
-      if (d.alternativeNames && d.alternativeNames.length > 0) {
-        setAltNamesText(d.alternativeNames.join('\n'));
-      }
-      if (d.achievements && d.achievements.length > 0) {
-        setAchievementsText(d.achievements.join('\n'));
-      }
-      if (d.awards && d.awards.length > 0) {
-        setAwardsText(d.awards.join('\n'));
+      const incomingName = (d.fullName || '').trim().toLowerCase();
+      const currentName = form.fullName.trim().toLowerCase();
+      const isDifferentPerson = !currentName || (incomingName.length > 0 && currentName !== incomingName);
+
+      setPreviewBroken(false);
+      setForm((prev) => {
+        if (isDifferentPerson) {
+          return {
+            ...prev,
+            fullName: d.fullName || query,
+            nickname: d.nickname || '',
+            profilePhoto: d.profilePhoto || '',
+            birthDate: d.birthDate || '',
+            deathDate: d.deathDate || '',
+            birthplace: d.birthplace || '',
+            nationality: d.nationality || '',
+            country: d.country || '',
+            profession: d.profession || '',
+            shortBio: d.shortBio || '',
+            biography: d.biography || '',
+            earlyLife: d.earlyLife || '',
+            education: d.education || '',
+            career: d.career || '',
+            family: d.family || '',
+            famousQuotes: d.famousQuotes ?? [],
+            timeline: d.timeline ?? [],
+            gallery: d.gallery ?? [],
+            references: d.references ?? [],
+            links: d.links ?? [],
+            isPublished: false, // Never auto-publish imported data
+          };
+        }
+        return {
+          ...prev,
+          fullName: d.fullName || prev.fullName,
+          nickname: d.nickname || prev.nickname,
+          profilePhoto: prev.profilePhoto || d.profilePhoto || '',
+          birthDate: d.birthDate || prev.birthDate,
+          deathDate: d.deathDate || prev.deathDate,
+          birthplace: d.birthplace || prev.birthplace,
+          nationality: d.nationality || prev.nationality,
+          country: d.country || prev.country,
+          profession: d.profession || prev.profession,
+          shortBio: d.shortBio || prev.shortBio,
+          biography: d.biography || prev.biography,
+          earlyLife: d.earlyLife || prev.earlyLife,
+          education: d.education || prev.education,
+          career: d.career || prev.career,
+          family: d.family || prev.family,
+          famousQuotes:
+            d.famousQuotes && d.famousQuotes.length > 0 ? d.famousQuotes : prev.famousQuotes,
+          timeline: d.timeline && d.timeline.length > 0 ? d.timeline : prev.timeline,
+          gallery:
+            d.gallery && d.gallery.length > 0
+              ? mergeUniqueGallery(prev.gallery ?? [], d.gallery, 16)
+              : prev.gallery,
+          references:
+            d.references && d.references.length > 0
+              ? mergeUniqueReferences(prev.references ?? [], d.references, 25)
+              : prev.references,
+          links:
+            d.links && d.links.length > 0
+              ? mergeUniqueLinks(prev.links ?? [], d.links, 20)
+              : prev.links,
+          isPublished: false, // Never auto-publish imported data
+        };
+      });
+      if (isDifferentPerson) {
+        setAltNamesText((d.alternativeNames ?? []).join('\n'));
+        setAchievementsText((d.achievements ?? []).join('\n'));
+        setAwardsText((d.awards ?? []).join('\n'));
+      } else {
+        if (d.alternativeNames && d.alternativeNames.length > 0) {
+          setAltNamesText(d.alternativeNames.join('\n'));
+        }
+        if (d.achievements && d.achievements.length > 0) {
+          setAchievementsText(d.achievements.join('\n'));
+        }
+        if (d.awards && d.awards.length > 0) {
+          setAwardsText(d.awards.join('\n'));
+        }
       }
       setImportStatus(result.summaryNote);
       onRecordImportLog(

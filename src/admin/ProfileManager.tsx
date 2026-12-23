@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -32,6 +32,7 @@ interface ProfileManagerProps {
   onDelete: (person: PersonProfile) => void;
   onSaveBatchDraft: (draft: PersonFormInput, preferredId: string) => Promise<void>;
   onBatchComplete: (savedCount: number, summary: string) => Promise<void>;
+  defaultOpenBatch?: boolean;
 }
 
 interface BatchItemRow {
@@ -53,11 +54,18 @@ export function ProfileManager({
   onDelete,
   onSaveBatchDraft,
   onBatchComplete,
+  defaultOpenBatch = false,
 }: ProfileManagerProps) {
   const [tab, setTab] = useState<StatusTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [pendingDelete, setPendingDelete] = useState<PersonProfile | null>(null);
-  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(defaultOpenBatch);
+
+  useEffect(() => {
+    if (defaultOpenBatch) {
+      setBatchOpen(true);
+    }
+  }, [defaultOpenBatch]);
   const [batchInput, setBatchInput] = useState('');
   const [skipExisting, setSkipExisting] = useState(true);
   const [batchRunning, setBatchRunning] = useState(false);
